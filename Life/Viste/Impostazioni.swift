@@ -246,6 +246,7 @@ struct VistaImpostazioni: View {
                     Spacer()
                     Text(Misure.s.riepilogo).monospacedDigit().foregroundStyle(Color.secondarioLife)
                 }
+                NavigationLink("Prestazioni") { VistaPrestazioni() }
                 HStack {
                     Text("Logica")
                     Spacer()
@@ -345,4 +346,27 @@ struct VistaImpostazioni: View {
 import UserNotifications
 enum UNUserNotificationCenterSvuota {
     static func tutto() { UNUserNotificationCenter.current().removeAllPendingNotificationRequests() }
+}
+
+
+/// Cosa rallenta l'app: i calcoli più pesanti fatti sul thread principale e i blocchi dello schermo.
+struct VistaPrestazioni: View {
+    @State private var testo = Misure.s.rapporto
+    var body: some View {
+        List {
+            Section {
+                Button("Copia il rapporto") {
+                    UIPasteboard.general.string = Misure.s.rapporto
+                    avviso("Rapporto copiato")
+                }
+                Button("Aggiorna") { testo = Misure.s.rapporto }
+            } footer: {
+                Text("Usa l'app normalmente per un minuto (cambia schermate, scorri), poi torna qui e copia il rapporto.")
+            }
+            Section("Rapporto") {
+                Text(testo).font(.caption.monospaced()).textSelection(.enabled)
+            }
+        }
+        .navigationTitle("Prestazioni")
+    }
 }

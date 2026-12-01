@@ -40,7 +40,72 @@ final class Misure {
         c.n += 1
         c.t += secondi * 1000
         chiamate[percorso] = c
+        let ms = secondi * 1000
+        if Thread.isMainThread {
+            var p = principale[percorso] ?? (0, 0, 0)
+            p.n += 1
+            p.t += ms
+            p.max = max(p.max, ms)
+            principale[percorso] = p
+        }
         serratura.unlock()
+    }
+
+    // MARK: Prestazioni (Impostazioni → Prestazioni)
+
+    /// I calcoli fatti sul thread principale: quelli che fanno scattare lo schermo.
+    private var principale: [String: (n: Int, t: Double, max: Double)] = [:]
+    /// Il calcolo in corso sul thread principale (per sapere cosa c'era durante un blocco).
+    private(set) var inCorso: String?
+    private(set) var blocchi: [(quando: Date, ms: Int, cosa: String)] = []
+    private var sentinella = false
+
+    func inizia(_ percorso: String) { if Thread.isMainThread { serratura.lock(); inCorso = percorso; serratura.unlock() } }
+    func finisce() { if Thread.isMainThread { serratura.lock(); inCorso = nil; serratura.unlock() } }
+
+    /// Una sentinella guarda il thread principale: se non risponde per più di 250 ms, è un blocco.
+    func avviaSentinella() {
+        guard !sentinella else { return }
+        sentinella = true
+        Thread.detachNewThread { [weak self] in
+            while true {
+                Thread.sleep(forTimeInterval: 0.2)
+                let inviato = Date()
+                let fatto = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async { fatto.signal() }
+                var visto: String?
+                if fatto.wait(timeout: .now() + 0.25) == .timedOut {
+                    self?.serratura.lock(); visto = self?.inCorso; self?.serratura.unlock()
+                    fatto.wait()
+                    let ms = Int(Date().timeIntervalSince(inviato) * 1000)
+                    guard let self else { return }
+                    self.serratura.lock()
+                    self.blocchi.append((inviato, ms, visto ?? "interfaccia (SwiftUI)"))
+                    if self.blocchi.count > 30 { self.blocchi.removeFirst(self.blocchi.count - 30) }
+                    self.serratura.unlock()
+                }
+            }
+        }
+    }
+
+    var peggiori: [(percorso: String, n: Int, totale: Int, max: Int)] {
+        serratura.lock()
+        defer { serratura.unlock() }
+        return principale.sorted { $0.value.t > $1.value.t }.prefix(25).map { ($0.key, $0.value.n, Int($0.value.t), Int($0.value.max)) }
+    }
+
+    var rapporto: String {
+        let p = peggiori
+        serratura.lock()
+        let b = blocchi
+        serratura.unlock()
+        var r = "Avvio: \(riepilogo)\n\nBlocchi dello schermo (> 250 ms):\n"
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        for x in b.suffix(20).reversed() { r += "\(f.string(from: x.quando)) · \(x.ms) ms · \(x.cosa)\n" }
+        r += "\nCalcoli sul thread principale (totale ms · volte · max ms):\n"
+        for x in p { r += "\(x.percorso): \(x.totale) · \(x.n) · \(x.max)\n" }
+        return r
     }
 
     var riepilogo: String {
@@ -263,7 +328,11 @@ final class Logica: ObservableObject {
 
     private func esegui(_ percorso: String, _ argomenti: [J]) -> J {
         let t0 = Date()
-        defer { Misure.s.chiamata(percorso, Date().timeIntervalSince(t0)) }
+        Misure.s.inizia(percorso)
+        defer {
+            Misure.s.finisce()
+            Misure.s.chiamata(percorso, Date().timeIntervalSince(t0))
+        }
         guard let f = contesto.objectForKeyedSubscript("__chiama"),
               let r = f.call(withArguments: [percorso, J.arr(argomenti).testoJSON])?.toString()
         else { return .null }
