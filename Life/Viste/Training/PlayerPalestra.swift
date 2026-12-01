@@ -1,17 +1,14 @@
-import AudioToolbox
 import HealthKit
 import SwiftUI
 import UserNotifications
 
-// Il player della palestra, come Hevy / openGym:
-// - carichi della volta scorsa già scritti, tipi di serie (W, D, F), record in diretta
-// - recupero che parte da solo quando spunti una serie (suona anche col telefono bloccato)
-// - animazione di ogni esercizio
-// - pausa; se chiudi l'app riprendi da dove eri (si salva a ogni tocco)
-// - Live Activity sulla schermata di blocco e nella Dynamic Island
-// - alla fine l'allenamento va in Salute (durata e calorie), poi 10' di mobilità
+// Il player della palestra, come Hevy / openGym: carichi della volta scorsa già scritti, tipi di serie
+// (tocchi il numero: W riscaldamento, D drop, F cedimento), recupero che parte da solo, record in
+// diretta, animazione di ogni esercizio, pausa e ripresa, Live Activity coi pulsanti, Salute alla fine.
 //
-// Il tempo che scorre si disegna da solo (TimelineView): la schermata non si ridisegna ogni secondo.
+// Fluidità: il modello è SessionePalestra (serie ed esercizi osservati uno per uno). Ogni riga e ogni
+// scheda sono viste a sé: scrivere un peso ridisegna solo quella riga; il tempo che scorre solo il suo
+// riquadro (TimelineView).
 
 struct SerieAttiva: Identifiable, Codable {
     var id = UUID().uuidString
@@ -59,8 +56,6 @@ enum BozzaStore {
     }
 }
 
-private let adessoMs = { Date().timeIntervalSince1970 * 1000 }
-
 struct PlayerPalestra: View {
     let seduta: J?
     let titoloIniziale: String
@@ -69,83 +64,51 @@ struct PlayerPalestra: View {
     var onApriMobilita: ((String) -> Void)? = nil
 
     @Environment(\.dismiss) private var chiudi
-    @State private var esercizi: [EsercizioAttivo] = []
-    @State private var titolo = ""
-    @State private var inizioMs: Double = adessoMs()
-    @State private var pausaTotaleMs: Double = 0
-    @State private var pausaDaMs: Double?
-    @State private var recuperoFine: Date?
-    @State private var recuperoTotale = 90
-    @State private var avvisoRecupero: DispatchWorkItem?
+    @State private var sessione: SessionePalestra?
     @State private var mostraCatalogo = false
     @State private var animazione: VoceEsercizio?
     @State private var riepilogo: J?
     @State private var chiedoUscita = false
-    @State private var record: [String: J] = [:]
-    @State private var pronto = false
 
-    private let viola = Disciplina.palestra
-
-    private var secondiAttivi: Double {
-        let fermo = pausaDaMs.map { adessoMs() - $0 } ?? 0
-        return max(0, (adessoMs() - inizioMs - pausaTotaleMs - fermo) / 1000)
-    }
+    private let accento = Disciplina.palestra
 
     var body: some View {
         NavigationStack {
-            ZStack(alignment: .bottom) {
+            Group {
                 if let r = riepilogo {
                     vistaFine(r)
+                } else if let s = sessione {
+                    contenuto(s)
                 } else {
-                    ScrollView {
-                        LazyVStack(spacing: 14) {
-                            intestazione
-                            ForEach($esercizi) { $ex in schedaEsercizio($ex) }
-                            PulsantePieno(testo: "Aggiungi esercizio", colore: viola, icona: "plus") { mostraCatalogo = true }
-                                .padding(.horizontal, 16)
-                            Color.clear.frame(height: recuperoFine == nil ? 30 : 110)
-                        }
-                        .padding(.top, 8)
-                    }
-                    .scrollDismissesKeyboard(.interactively)
-                    .background(Color.sfondoLife)
-
-                    if let fine = recuperoFine {
-                        barraRecupero(fine).transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.sfondoLife)
                 }
             }
-            .animation(.snappy, value: recuperoFine)
-            .navigationTitle(minima ? "\(titolo) · minima" : titolo)
+            .navigationTitle(sessione.map { minima ? "\($0.titolo) · minima" : $0.titolo } ?? titoloIniziale)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if riepilogo == nil {
+                if riepilogo == nil, let s = sessione {
                     ToolbarItem(placement: .cancellationAction) {
                         Button { chiedoUscita = true } label: { Image(systemName: "chevron.down") }
                             .accessibilityLabel("Esci")
                     }
-                    ToolbarItem(placement: .principal) {
-                        Button { alternaPausa() } label: {
-                            Label(pausaDaMs == nil ? "Pausa" : "Riprendi", systemImage: pausaDaMs == nil ? "pause.fill" : "play.fill")
-                                .font(.subheadline.weight(.semibold))
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(pausaDaMs == nil ? .secondary : viola)
-                    }
+                    ToolbarItem(placement: .principal) { PulsantePausa(sessione: s) }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Fine") { termina() }.fontWeight(.semibold).tint(.successoLife)
+                        Button("Fine") { termina(s) }.fontWeight(.semibold)
                     }
                 }
             }
             .confirmationDialog("Esci dall'allenamento", isPresented: $chiedoUscita, titleVisibility: .visible) {
                 Button("Metti in pausa ed esci") {
-                    if pausaDaMs == nil { alternaPausa() }
-                    salvaBozza()
+                    if let s = sessione {
+                        if s.pausaDaMs == nil { s.alternaPausa() }
+                        BozzaStore.salva(s.bozza)
+                    }
                     chiudi()
                 }
                 Button("Scarta l'allenamento", role: .destructive) {
+                    sessione?.annullaRecupero()
                     BozzaStore.salva(nil)
-                    annullaRecupero()
+                    SessionePalestra.attiva = nil
                     LiveAttivita.s.termina()
                     chiudi()
                 }
@@ -154,294 +117,52 @@ struct PlayerPalestra: View {
                 Text("In pausa lo ritrovi in Training, pronto da riprendere.")
             }
             .sheet(isPresented: $mostraCatalogo) {
-                ElencoEsercizi { v in aggiungiEsercizio(nome: v.nome, idMedia: v.id, serieTarget: 3, ripTarget: "10", recuperoSec: v.gruppo == "Gambe" || v.gruppo == "Schiena" ? 120 : 90, note: "") }
+                ElencoEsercizi { v in
+                    sessione?.aggiungi(nome: v.nome, idMedia: v.id, serie: 3, rip: "10", recupero: v.gruppo == "Gambe" || v.gruppo == "Schiena" ? 120 : 90, note: "")
+                }
             }
             .sheet(item: $animazione) { v in SchedaEsercizio(voce: v) }
-            .onAppear {
-                guard !pronto else { return }
-                pronto = true
-                UIApplication.shared.isIdleTimerDisabled = true
-                inizializza()
-                aggiornaLive()
-                if Salute.daChiedere { Task { await Salute.chiediPermesso() } }
-                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-            }
+            .onAppear(perform: prepara)
             .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         }
         .interactiveDismissDisabled()
     }
 
-    // MARK: In cima: tempo, serie, volume
-
-    private var intestazione: some View {
-        HStack(spacing: 10) {
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                cella("Durata", durata(secondiAttivi), colore: pausaDaMs == nil ? .primary : .secondarioLife)
-            }
-            cella("Serie", "\(serieFatte)/\(serieTotali)")
-            cella("Volume", "\(volumeTotale) kg")
-        }
-        .padding(.horizontal, 16)
-    }
-
-    private func cella(_ eti: String, _ val: String, colore: Color = .primary) -> some View {
-        VStack(spacing: 2) {
-            Text(eti).font(.caption2).foregroundStyle(Color.secondarioLife)
-            Text(val).font(.headline).monospacedDigit().foregroundStyle(colore).contentTransition(.numericText())
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-
-    // MARK: Un esercizio
-
-    private func schedaEsercizio(_ ex: Binding<EsercizioAttivo>) -> some View {
-        let e = ex.wrappedValue
-        let rec = record[e.nome] ?? .null
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 12) {
-                Button {
-                    if let id = e.idMedia, let v = IndiceEsercizi.s.voce(id) { animazione = v }
-                } label: {
-                    AnteprimaEsercizio(id: e.idMedia, lato: 52)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Vedi come si fa")
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(e.nome).font(.headline).foregroundStyle(viola)
-                    HStack(spacing: 8) {
-                        Label("\(e.recuperoSec)s", systemImage: "timer").font(.caption).foregroundStyle(Color.secondarioLife)
-                        if let maxKg = rec.maxKg.num, maxKg > 0 {
-                            Label("\(formatoKg(maxKg)) kg", systemImage: "trophy.fill").font(.caption.weight(.semibold)).foregroundStyle(Color(hex: "#FFD60A"))
-                        }
+    private func contenuto(_ s: SessionePalestra) -> some View {
+        ZStack(alignment: .bottom) {
+            ScrollView {
+                LazyVStack(spacing: 14) {
+                    Intestazione(sessione: s)
+                    ForEach(s.esercizi) { e in
+                        SchedaEsercizioPlayer(esercizio: e, sessione: s) { v in animazione = v }
                     }
+                    PulsantePieno(testo: "Aggiungi esercizio", colore: accento, icona: "plus") { mostraCatalogo = true }
+                        .padding(.horizontal, 16)
+                    Color.clear.frame(height: 110)
                 }
-                Spacer(minLength: 4)
-                Menu {
-                    Menu("Recupero") {
-                        ForEach([45, 60, 90, 120, 150, 180, 240], id: \.self) { s in
-                            Button("\(s) secondi") { ex.wrappedValue.recuperoSec = s; salvaBozza() }
-                        }
-                    }
-                    Button {
-                        let maxKg = e.serie.compactMap { Double($0.kg.replacingOccurrences(of: ",", with: ".")) }.max() ?? 0
-                        let risc = tra("coach.generaRiscaldamento", .num(maxKg), .num(20)).list
-                        if risc.isEmpty {
-                            avviso("Scrivi prima un peso di lavoro di almeno 25 kg")
-                        } else {
-                            ex.wrappedValue.serie.insert(contentsOf: risc.map { SerieAttiva(tipo: "risc", kg: formatoKg($0.kg.d), rip: "\($0.rip.int ?? 6)") }, at: 0)
-                            salvaBozza()
-                        }
-                    } label: { Label("Serie di riscaldamento", systemImage: "flame") }
-                    if e.idMedia != nil {
-                        Button { if let id = e.idMedia, let v = IndiceEsercizi.s.voce(id) { animazione = v } } label: { Label("Come si fa", systemImage: "play.rectangle") }
-                    }
-                    if e.serie.count > 1 {
-                        Button("Togli l'ultima serie", role: .destructive) {
-                            ex.wrappedValue.serie.removeLast()
-                            salvaBozza()
-                        }
-                    }
-                    Divider()
-                    Button("Togli l'esercizio", role: .destructive) {
-                        esercizi.removeAll { $0.id == e.id }
-                        salvaBozza()
-                    }
-                } label: {
-                    Image(systemName: "ellipsis").font(.body.weight(.semibold)).frame(width: 36, height: 36).background(Color(uiColor: .tertiarySystemFill), in: Circle())
-                }
+                .padding(.top, 8)
             }
-
-            if !e.note.isEmpty { Text(e.note).font(.caption).foregroundStyle(Color.secondarioLife) }
-            if let top = e.serie.compactMap({ Double($0.kg.replacingOccurrences(of: ",", with: ".")) }).max(), top > 20, let testoDischi = Self.dischiPerLato(totaleKg: top, barra: 20) {
-                Text("Bilanciere 20 kg + \(testoDischi) per lato").font(.caption2).foregroundStyle(Disciplina.corsa)
-            }
-
-            HStack(spacing: 8) {
-                Text("SERIE").frame(width: 36)
-                Text("PRIMA").frame(maxWidth: .infinity, alignment: .leading)
-                Text("KG").frame(width: 66)
-                Text("RIP").frame(width: 54)
-                Image(systemName: "checkmark").frame(width: 38)
-            }
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(Color.terziarioLife)
-
-            ForEach(ex.serie) { $s in
-                if let i = e.serie.firstIndex(where: { $0.id == s.id }) {
-                    rigaSerie(ex: ex, serie: $s, indice: i)
-                }
-            }
-
-            Button {
-                tocco()
-                let ultima = e.serie.last
-                ex.wrappedValue.serie.append(SerieAttiva(kg: ultima?.kg ?? "", rip: ultima?.rip ?? ""))
-                salvaBozza()
-            } label: {
-                Label("Aggiungi serie", systemImage: "plus").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity).frame(height: 36)
-                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(14)
-        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .padding(.horizontal, 16)
-    }
-
-    private func rigaSerie(ex: Binding<EsercizioAttivo>, serie s: Binding<SerieAttiva>, indice: Int) -> some View {
-        let fatta = s.wrappedValue.fatta
-        return HStack(spacing: 8) {
-            // Tocchi il numero: normale → W (riscaldamento) → D (drop) → F (cedimento) → normale
-            Button {
-                tocco()
-                let giro = ["normale", "risc", "drop", "cedimento"]
-                let i = giro.firstIndex(of: s.wrappedValue.tipo) ?? 0
-                s.wrappedValue.tipo = giro[(i + 1) % giro.count]
-                salvaBozza()
-            } label: {
-                Text(etichetta(s.wrappedValue.tipo, indice))
-                    .font(.subheadline.weight(.bold)).monospacedDigit()
-                    .frame(width: 36, height: 34)
-                    .foregroundStyle(coloreTipo(s.wrappedValue.tipo))
-                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            }
-            .buttonStyle(.plain)
-
-            Text(s.wrappedValue.prec.isEmpty ? "—" : s.wrappedValue.prec)
-                .font(.caption).monospacedDigit().foregroundStyle(Color.secondarioLife)
-                .frame(maxWidth: .infinity, alignment: .leading).lineLimit(1)
-
-            TextField("0", text: s.kg)
-                .keyboardType(.decimalPad).multilineTextAlignment(.center)
-                .font(.subheadline.weight(.semibold)).monospacedDigit()
-                .frame(width: 66, height: 34)
-                .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .onSubmit { salvaBozza() }
-
-            TextField("0", text: s.rip)
-                .keyboardType(.numberPad).multilineTextAlignment(.center)
-                .font(.subheadline.weight(.semibold)).monospacedDigit()
-                .frame(width: 54, height: 34)
-                .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .onSubmit { salvaBozza() }
-
-            Button {
-                tocco()
-                s.wrappedValue.fatta.toggle()
-                if s.wrappedValue.fatta {
-                    let k = Double(s.wrappedValue.kg.replacingOccurrences(of: ",", with: ".")) ?? 0
-                    let r = Int(s.wrappedValue.rip) ?? 0
-                    let pr = tra("coach.controllaPR", .str(ex.wrappedValue.nome), .num(k), .n(r))
-                    s.wrappedValue.pr = pr.isPR.vero
-                    if pr.isPR.vero {
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
-                        avviso("Nuovo record su \(ex.wrappedValue.nome) (\(pr.motivo.t))")
-                    }
-                    if s.wrappedValue.tipo != "risc" { avviaRecupero(ex.wrappedValue.recuperoSec) }
-                } else {
-                    s.wrappedValue.pr = false
-                }
-                salvaBozza()
-            } label: {
-                Image(systemName: s.wrappedValue.pr ? "trophy.fill" : "checkmark")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(fatta ? .white : Color.secondarioLife)
-                    .frame(width: 38, height: 34)
-                    .background(fatta ? Color.successoLife : Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .sensoryFeedback(.success, trigger: fatta)
-        }
-        .padding(.vertical, 2)
-        .background(fatta ? Color.successoLife.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    // MARK: Recupero
-
-    private func barraRecupero(_ fine: Date) -> some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
-            let resto = max(0, fine.timeIntervalSince(ctx.date))
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle().stroke(viola.opacity(0.2), lineWidth: 5)
-                    Circle().trim(from: 0, to: CGFloat(resto / Double(max(1, recuperoTotale))))
-                        .stroke(viola, style: StrokeStyle(lineWidth: 5, lineCap: .round)).rotationEffect(.degrees(-90))
-                }
-                .frame(width: 38, height: 38)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Recupero").font(.caption2.weight(.semibold)).foregroundStyle(Color.secondarioLife)
-                    Text(durata(resto)).font(.title2.weight(.bold)).monospacedDigit().foregroundStyle(viola)
-                }
-                Spacer()
-                Button("−15") { spostaRecupero(-15) }.buttonStyle(.bordered)
-                Button("+15") { spostaRecupero(15) }.buttonStyle(.bordered)
-                Button("Salta") { annullaRecupero(); aggiornaLive() }.buttonStyle(.borderedProminent).tint(viola)
-            }
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
+            .scrollDismissesKeyboard(.interactively)
+            .background(Color.sfondoLife)
+            BarraRecupero(sessione: s)
         }
     }
 
-    private func avviaRecupero(_ secondi: Int) {
-        recuperoTotale = secondi
-        programmaFineRecupero(Date().addingTimeInterval(TimeInterval(secondi)))
-    }
-
-    private func spostaRecupero(_ delta: Int) {
-        guard let fine = recuperoFine else { return }
-        let nuova = fine.addingTimeInterval(TimeInterval(delta))
-        if nuova <= Date() { annullaRecupero(); aggiornaLive(); return }
-        recuperoTotale = max(recuperoTotale, Int(nuova.timeIntervalSinceNow))
-        programmaFineRecupero(nuova)
-    }
-
-    /// Alla fine del recupero: vibrazione e suono, e una notifica se il telefono è bloccato.
-    private func programmaFineRecupero(_ fine: Date) {
-        avvisoRecupero?.cancel()
-        recuperoFine = fine
-        let w = DispatchWorkItem {
-            recuperoFine = nil
-            UINotificationFeedbackGenerator().notificationOccurred(.warning)
-            AudioServicesPlaySystemSound(1005)
-            aggiornaLive()
-        }
-        avvisoRecupero = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, fine.timeIntervalSinceNow), execute: w)
-        let c = UNMutableNotificationContent()
-        c.title = "Recupero finito"
-        c.body = "Prossima serie"
-        c.sound = .default
-        let centro = UNUserNotificationCenter.current()
-        centro.removePendingNotificationRequests(withIdentifiers: ["life.recupero"])
-        centro.add(UNNotificationRequest(identifier: "life.recupero", content: c, trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, fine.timeIntervalSinceNow), repeats: false)))
-        aggiornaLive()
-    }
-
-    private func annullaRecupero() {
-        avvisoRecupero?.cancel()
-        recuperoFine = nil
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["life.recupero"])
-    }
-
-    // MARK: Pausa
-
-    private func alternaPausa() {
-        tocco()
-        if let da = pausaDaMs {
-            pausaTotaleMs += adessoMs() - da
-            pausaDaMs = nil
+    private func prepara() {
+        guard sessione == nil else { return }
+        UIApplication.shared.isIdleTimerDisabled = true
+        let s: SessionePalestra
+        if let b = BozzaStore.carica(), !b.esercizi.isEmpty, riprendi || (b.sedutaId != nil && b.sedutaId == seduta?.id.str) {
+            s = SessionePalestra(bozza: b)
+            if s.pausaDaMs != nil { s.alternaPausa() } // si riparte: la pausa finisce qui
         } else {
-            pausaDaMs = adessoMs()
-            annullaRecupero()
+            s = SessionePalestra(seduta: seduta, titolo: titoloIniziale, minima: minima)
         }
-        salvaBozza()
-        aggiornaLive()
+        SessionePalestra.attiva = s
+        sessione = s
+        s.aggiornaLive()
+        if Salute.daChiedere { Task { await Salute.chiediPermesso() } }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
     // MARK: Fine
@@ -449,12 +170,12 @@ struct PlayerPalestra: View {
     private func vistaFine(_ log: J) -> some View {
         VStack(spacing: 18) {
             Spacer()
-            Image(systemName: "checkmark.seal.fill").font(.system(size: 72)).foregroundStyle(Color.successoLife)
+            Image(systemName: "checkmark.seal.fill").font(.system(size: 72)).foregroundStyle(accento)
             Text("Allenamento salvato").font(.largeTitle.weight(.bold)).multilineTextAlignment(.center)
-            Text("\(log.volumeTotaleKg.int ?? 0) kg · \(durata(log.durataSec.d))\((log.prCount.int ?? 0) > 0 ? " · \(log.prCount.int ?? 0) record" : "")")
+            Text("\(log.volumeTotaleKg.int ?? 0) kg · \(Self.durata(log.durataSec.d))\((log.prCount.int ?? 0) > 0 ? " · \(log.prCount.int ?? 0) record" : "")")
                 .font(.headline).foregroundStyle(Color.secondarioLife)
             VStack(spacing: 12) {
-                PulsantePieno(testo: "Ora 10' di mobilità", colore: Disciplina.mobilita, icona: "figure.flexibility") {
+                PulsantePieno(testo: "Ora 10' di mobilità", colore: accento, icona: "figure.flexibility") {
                     let tipo = seduta?.mobilita.tipo.str ?? "loaded"
                     chiudi()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onApriMobilita?(tipo) }
@@ -468,39 +189,35 @@ struct PlayerPalestra: View {
         .background(Color.sfondoLife)
     }
 
-    private func termina() {
-        annullaRecupero()
-        if let da = pausaDaMs { pausaTotaleMs += adessoMs() - da; pausaDaMs = nil }
-        let attivi = secondiAttivi
-        let inizio = Date(timeIntervalSince1970: inizioMs / 1000)
+    private func termina(_ s: SessionePalestra) {
+        s.annullaRecupero()
+        if s.pausaDaMs != nil { s.alternaPausa() }
+        let attivi = s.secondiAttivi
+        let inizio = Date(timeIntervalSince1970: s.inizioMs / 1000)
         let payload: J = [
-            "sedutaId": seduta?.id ?? .null,
+            "sedutaId": .opz(s.sedutaId),
             "data": .str(Tempo.oggi()),
             "durataSec": .n(Int(attivi)),
-            "titolo": .str(titolo),
-            "minima": .bool(minima),
-            "esercizi": .arr(esercizi.map { ex in
+            "titolo": .str(s.titolo),
+            "minima": .bool(s.minima),
+            "esercizi": .arr(s.esercizi.map { e in
                 [
-                    "nome": .str(ex.nome),
-                    "note": .str(ex.note),
-                    "serie": .arr(ex.serie.map { s in
-                        [
-                            "tipo": .str(s.tipo),
-                            "kg": .num(Double(s.kg.replacingOccurrences(of: ",", with: ".")) ?? 0),
-                            "rip": .n(Int(s.rip) ?? 0),
-                            "fatta": .bool(s.fatta),
-                        ]
+                    "nome": .str(e.nome),
+                    "note": .str(e.note),
+                    "serie": .arr(e.serie.map { x in
+                        ["tipo": .str(x.tipo), "kg": .num(x.kgNumero), "rip": .n(x.ripNumero), "fatta": .bool(x.fatta)]
                     }),
                 ]
             }),
         ]
         let salvato = tra("coach.salvaPalestraLog", payload)
         BozzaStore.salva(nil)
+        SessionePalestra.attiva = nil
         LiveAttivita.s.termina()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        // In Salute, come faceva Hevy (Bevel lo legge da lì)
-        let nome = titolo
-        let volume = Double(volumeTotale)
+        // In Salute, come Hevy (Bevel lo legge da lì)
+        let nome = s.titolo
+        let volume = Double(s.volume)
         let peso = tra("coach.checkinsVivi").list.first { !$0.pesoKg.isNull }?.pesoKg.num
         Task {
             if Salute.daChiedere { await Salute.chiediPermesso() }
@@ -508,153 +225,233 @@ struct PlayerPalestra: View {
             if ok {
                 avviso("Salvato anche in Salute")
             } else if Salute.comandoAttivo {
-                // Senza HealthKit (Apple ID gratuito): ci pensa il Comando rapido «Life in Salute»
                 await MainActor.run { Salute.viaComando(nome: "Life · \(nome)", inizio: inizio, secondiAttivi: attivi, pesoKg: peso) }
             }
         }
         riepilogo = salvato
     }
 
-    // MARK: Dati
-
-    private var serieTotali: Int { esercizi.reduce(0) { $0 + $1.serie.filter { $0.tipo != "risc" }.count } }
-    private var serieFatte: Int { esercizi.reduce(0) { $0 + $1.serie.filter { $0.fatta && $0.tipo != "risc" }.count } }
-    private var volumeTotale: Int {
-        var tot = 0.0
-        for ex in esercizi {
-            for x in ex.serie where x.fatta && x.tipo != "risc" {
-                tot += (Double(x.kg.replacingOccurrences(of: ",", with: ".")) ?? 0) * (Double(x.rip) ?? 0)
-            }
-        }
-        return Int(tot.rounded())
-    }
-
-    private func etichetta(_ t: String, _ i: Int) -> String {
-        switch t {
-        case "risc": return "W"
-        case "drop": return "D"
-        case "cedimento": return "F"
-        default: return "\(i + 1)"
-        }
-    }
-
-    private func coloreTipo(_ t: String) -> Color {
-        switch t {
-        case "risc": return Color(hex: "#FFD60A")
-        case "drop": return Color(hex: "#5E5CE6")
-        case "cedimento": return Color(hex: "#FF453A")
-        default: return Color.primary
-        }
-    }
-
-    private func durata(_ secondi: Double) -> String {
+    static func durata(_ secondi: Double) -> String {
         let s = Int(secondi)
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }
+}
 
-    private func formatoKg(_ v: Double) -> String {
-        String(format: "%.1f", v).replacingOccurrences(of: ".0", with: "").replacingOccurrences(of: ".", with: ",")
+// MARK: - I pezzi del player (ognuno osserva solo quello che mostra)
+
+private struct PulsantePausa: View {
+    let sessione: SessionePalestra
+    var body: some View {
+        Button { tocco(); sessione.alternaPausa() } label: {
+            Label(sessione.pausaDaMs == nil ? "Pausa" : "Riprendi", systemImage: sessione.pausaDaMs == nil ? "pause.fill" : "play.fill")
+                .font(.subheadline.weight(.semibold))
+        }
+        .buttonStyle(.bordered)
+        .tint(sessione.pausaDaMs == nil ? .secondary : Disciplina.palestra)
     }
+}
 
-    private func inizializza() {
-        titolo = titoloIniziale
-        // Ripresa: l'allenamento lasciato in pausa (o l'app chiusa a metà)
-        if let b = BozzaStore.carica(), !b.esercizi.isEmpty, riprendi || (b.sedutaId != nil && b.sedutaId == seduta?.id.str) {
-            esercizi = b.esercizi
-            titolo = b.titolo
-            inizioMs = b.inizioMs
-            pausaTotaleMs = b.pausaTotaleMs ?? 0
-            pausaDaMs = b.pausaDaMs
-            if pausaDaMs != nil { alternaPausa() } // si riparte: la pausa finisce qui
-            caricaRecord()
-            return
-        }
-        let lista = seduta?.esercizi.list ?? []
-        for e in minima ? Array(lista.prefix(2)) : lista {
-            aggiungiEsercizio(
-                nome: e.nome.t,
-                idMedia: e.idMedia.str,
-                serieTarget: minima ? min(3, e.serieTarget.int ?? 3) : (e.serieTarget.int ?? 3),
-                ripTarget: e.ripTarget.str ?? "10",
-                recuperoSec: e.recuperoSec.int ?? 90,
-                note: e.note.t
-            )
-        }
-        salvaBozza()
-    }
-
-    private func caricaRecord() {
-        for e in esercizi where record[e.nome] == nil {
-            record[e.nome] = tra("coach.recordEsercizio", .str(e.nome))
-        }
-        // le animazioni degli esercizi scritti a mano: si cerca il più simile nel catalogo
-        let senza = esercizi.enumerated().filter { $0.element.idMedia == nil }.map { ($0.offset, $0.element.nome) }
-        guard !senza.isEmpty else { return }
-        Task.detached(priority: .userInitiated) {
-            let trovati = senza.map { ($0.0, IndiceEsercizi.s.id(perNome: $0.1)) }
-            await MainActor.run {
-                for (i, id) in trovati where esercizi.indices.contains(i) { esercizi[i].idMedia = id }
-                salvaBozza()
+private struct Intestazione: View {
+    let sessione: SessionePalestra
+    var body: some View {
+        HStack(spacing: 10) {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                cella("Durata", PlayerPalestra.durata(sessione.secondiAttivi), colore: sessione.pausaDaMs == nil ? .primary : .secondarioLife)
             }
+            cella("Serie", "\(sessione.serieFatte)/\(sessione.serieTotali)")
+            cella("Volume", "\(sessione.volume) kg")
         }
+        .padding(.horizontal, 16)
     }
 
-    private func aggiungiEsercizio(nome: String, idMedia: String?, serieTarget: Int, ripTarget: String, recuperoSec: Int, note: String) {
-        let prec = tra("coach.precedenteEsercizio", .str(nome)).serie.list
-        let ripBase = ripTarget.components(separatedBy: CharacterSet.decimalDigits.inverted).first { !$0.isEmpty } ?? "10"
-        let serie: [SerieAttiva] = (0..<max(1, serieTarget)).map { i in
-            let p: J? = i < prec.count ? prec[i] : nil
-            let kg = p?.kg.num.map { $0 > 0 ? formatoKg($0) : "" } ?? ""
-            let rip = p?.rip.int.map { $0 > 0 ? "\($0)" : ripBase } ?? ripBase
-            return SerieAttiva(kg: kg, rip: rip, prec: p.map { "\(kg.isEmpty ? "0" : kg) × \($0.rip.int ?? 0)" } ?? "")
+    private func cella(_ eti: String, _ val: String, colore: Color = .primary) -> some View {
+        VStack(spacing: 2) {
+            Text(eti).font(.caption2).foregroundStyle(Color.secondarioLife)
+            Text(val).font(.headline).monospacedDigit().foregroundStyle(colore)
         }
-        esercizi.append(EsercizioAttivo(nome: nome, recuperoSec: recuperoSec, note: note, serie: serie, idMedia: idMedia))
-        caricaRecord()
-        salvaBozza()
-        aggiornaLive()
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
+}
 
-    private func salvaBozza() {
-        BozzaStore.salva(BozzaPalestra(sedutaId: seduta?.id.str, titolo: titolo, minima: minima, inizioMs: inizioMs, esercizi: esercizi, pausaTotaleMs: pausaTotaleMs, pausaDaMs: pausaDaMs, mobilita: seduta?.mobilita.tipo.str))
-    }
+private struct SchedaEsercizioPlayer: View {
+    let esercizio: EsercizioM
+    let sessione: SessionePalestra
+    let apriAnimazione: (VoceEsercizio) -> Void
 
-    /// La Live Activity: l'esercizio di adesso e la prossima serie.
-    private func aggiornaLive() {
-        let attuale = esercizi.first { $0.serie.contains { !$0.fatta } } ?? esercizi.last
-        var dettaglio = "Allenamento"
-        if let ex = attuale, let i = ex.serie.firstIndex(where: { !$0.fatta }) {
-            let s = ex.serie[i]
-            dettaglio = "Serie \(i + 1) di \(ex.serie.count)\(s.kg.isEmpty ? "" : " · \(s.kg) kg") × \(s.rip.isEmpty ? "?" : s.rip)"
-        } else if attuale != nil {
-            dettaglio = "Esercizio finito"
-        }
-        let inizioNetto = Date(timeIntervalSince1970: (inizioMs + pausaTotaleMs) / 1000)
-        let stato = AttivitaAllenamento.ContentState(
-            titolo: attuale?.nome ?? titolo,
-            dettaglio: dettaglio,
-            inizio: inizioNetto,
-            fermoSu: pausaDaMs != nil ? secondiAttivi : nil,
-            recuperoFine: recuperoFine,
-            fatte: serieFatte,
-            totali: serieTotali
-        )
-        LiveAttivita.s.avvia(nome: titolo, tipo: "palestra", stato: stato)
-    }
-
-    private static func dischiPerLato(totaleKg: Double, barra: Double = 20) -> String? {
-        var resto = (totaleKg - barra) / 2.0
-        guard resto >= 1.25 else { return nil }
-        let tagli: [Double] = [25, 20, 15, 10, 5, 2.5, 1.25]
-        var parti: [String] = []
-        for t in tagli {
-            let n = Int((resto + 0.001) / t)
-            if n > 0 {
-                resto -= Double(n) * t
-                let s = t.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(t))" : String(format: "%.2g", t).replacingOccurrences(of: ".", with: ",")
-                parti.append(n > 1 ? "\(n)×\(s)" : s)
+    var body: some View {
+        let e = esercizio
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Button {
+                    if let id = e.idMedia, let v = IndiceEsercizi.s.voce(id) { apriAnimazione(v) }
+                } label: {
+                    AnteprimaEsercizio(id: e.idMedia, lato: 52)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Vedi come si fa")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(e.nome).font(.headline).foregroundStyle(Disciplina.palestra).lineLimit(2)
+                    HStack(spacing: 10) {
+                        Label("\(e.recuperoSec)s", systemImage: "timer").font(.caption).foregroundStyle(Color.secondarioLife)
+                        if e.recordKg > 0 {
+                            Label("\(SessionePalestra.formatoKg(e.recordKg)) kg", systemImage: "trophy.fill").font(.caption).foregroundStyle(Color.secondarioLife)
+                        }
+                    }
+                }
+                Spacer(minLength: 4)
+                Menu {
+                    Menu("Recupero") {
+                        ForEach([45, 60, 90, 120, 150, 180, 240], id: \.self) { s in
+                            Button("\(s) secondi") { e.recuperoSec = s; sessione.salva() }
+                        }
+                    }
+                    Button { if !sessione.riscaldamento(per: e) { avviso("Scrivi prima un peso di lavoro di almeno 25 kg") } } label: {
+                        Label("Serie di riscaldamento", systemImage: "flame")
+                    }
+                    if e.idMedia != nil {
+                        Button { if let id = e.idMedia, let v = IndiceEsercizi.s.voce(id) { apriAnimazione(v) } } label: { Label("Come si fa", systemImage: "play.rectangle") }
+                    }
+                    if e.serie.count > 1 {
+                        Button("Togli l'ultima serie", role: .destructive) { sessione.togliUltimaSerie(di: e) }
+                    }
+                    Divider()
+                    Button("Togli l'esercizio", role: .destructive) { sessione.togli(e) }
+                } label: {
+                    Image(systemName: "ellipsis").font(.body.weight(.semibold)).frame(width: 36, height: 36)
+                        .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                }
             }
+
+            if !e.note.isEmpty { Text(e.note).font(.caption).foregroundStyle(Color.secondarioLife) }
+
+            HStack(spacing: 8) {
+                Text("SERIE").frame(width: 36)
+                Text("PRIMA").frame(maxWidth: .infinity, alignment: .leading)
+                Text("KG").frame(width: 66)
+                Text("RIP").frame(width: 54)
+                Image(systemName: "checkmark").frame(width: 38)
+            }
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(Color.terziarioLife)
+
+            ForEach(Array(e.serie.enumerated()), id: \.element.id) { i, s in
+                RigaSeriePlayer(serie: s, indice: i, esercizio: e, sessione: sessione)
+            }
+
+            Button {
+                tocco()
+                sessione.aggiungiSerie(a: e)
+            } label: {
+                Label("Aggiungi serie", systemImage: "plus").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity).frame(height: 36)
+                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
         }
-        return parti.isEmpty ? nil : parti.joined(separator: " + ") + " kg"
+        .padding(14)
+        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.horizontal, 16)
+    }
+}
+
+private struct RigaSeriePlayer: View {
+    @Bindable var serie: SerieM
+    let indice: Int
+    let esercizio: EsercizioM
+    let sessione: SessionePalestra
+
+    var body: some View {
+        let fatta = serie.fatta
+        HStack(spacing: 8) {
+            // Tocchi il numero: normale → W (riscaldamento) → D (drop) → F (cedimento)
+            Button {
+                tocco()
+                sessione.cambiaTipo(serie)
+            } label: {
+                Text(etichetta)
+                    .font(.subheadline.weight(.bold)).monospacedDigit()
+                    .frame(width: 36, height: 34)
+                    .foregroundStyle(serie.tipo == "normale" ? Color.primary : Color.secondarioLife)
+                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+            Text(serie.prec.isEmpty ? "—" : serie.prec)
+                .font(.caption).monospacedDigit().foregroundStyle(Color.secondarioLife)
+                .frame(maxWidth: .infinity, alignment: .leading).lineLimit(1)
+
+            TextField("0", text: $serie.kg)
+                .keyboardType(.decimalPad).multilineTextAlignment(.center)
+                .font(.subheadline.weight(.semibold)).monospacedDigit()
+                .frame(width: 66, height: 34)
+                .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .onChange(of: serie.kg) { _, _ in sessione.salva() }
+
+            TextField("0", text: $serie.rip)
+                .keyboardType(.numberPad).multilineTextAlignment(.center)
+                .font(.subheadline.weight(.semibold)).monospacedDigit()
+                .frame(width: 54, height: 34)
+                .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .onChange(of: serie.rip) { _, _ in sessione.salva() }
+
+            Button {
+                tocco()
+                sessione.spunta(serie, di: esercizio)
+            } label: {
+                Image(systemName: serie.pr ? "trophy.fill" : "checkmark")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(fatta ? .white : Color.secondarioLife)
+                    .frame(width: 38, height: 34)
+                    .background(fatta ? Disciplina.palestra : Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 2)
+        .background(fatta ? Disciplina.palestra.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private var etichetta: String {
+        switch serie.tipo {
+        case "risc": return "W"
+        case "drop": return "D"
+        case "cedimento": return "F"
+        default: return "\(indice + 1)"
+        }
+    }
+}
+
+private struct BarraRecupero: View {
+    let sessione: SessionePalestra
+    var body: some View {
+        if let fine = sessione.recuperoFine {
+            TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+                let resto = max(0, fine.timeIntervalSince(ctx.date))
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle().stroke(Disciplina.palestra.opacity(0.2), lineWidth: 5)
+                        Circle().trim(from: 0, to: CGFloat(resto / Double(max(1, sessione.recuperoTotale))))
+                            .stroke(Disciplina.palestra, style: StrokeStyle(lineWidth: 5, lineCap: .round)).rotationEffect(.degrees(-90))
+                    }
+                    .frame(width: 38, height: 38)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Recupero").font(.caption2.weight(.semibold)).foregroundStyle(Color.secondarioLife)
+                        Text(PlayerPalestra.durata(resto)).font(.title2.weight(.bold)).monospacedDigit()
+                    }
+                    Spacer()
+                    Button("−15") { sessione.spostaRecupero(-15) }.buttonStyle(.bordered)
+                    Button("+15") { sessione.spostaRecupero(15) }.buttonStyle(.bordered)
+                    Button("Salta") { sessione.annullaRecupero(); sessione.aggiornaLive() }.buttonStyle(.borderedProminent).tint(Disciplina.palestra)
+                }
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            }
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
     }
 }
 

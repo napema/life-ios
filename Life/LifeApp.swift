@@ -16,6 +16,8 @@ struct LifeApp: App {
         Notifiche.s.avvia()
         Notifiche.s.registraAttivita()
         Misure.s.avviaSentinella()
+        // I pulsanti della Live Activity dell'allenamento (serie fatta, +15", salta)
+        AzioniAllenamento.gestore = { SessionePalestra.azioneDaFuori($0) }
         // Gli avvisi dal PC (vassoio): Life resta in ascolto anche in sottofondo
         DispatchQueue.main.async { AscoltoPC.s.avvia() }
     }

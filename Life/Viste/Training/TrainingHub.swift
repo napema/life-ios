@@ -43,10 +43,14 @@ private struct SedutaDettaglio: Identifiable {
 // MARK: - Le discipline: ognuna il suo colore e il suo simbolo, sempre uguali
 
 enum Disciplina {
-    static let corsa = Color(hex: "#0A84FF")
-    static let palestra = Color(hex: "#BF5AF2")
-    static let mobilita = Color(hex: "#30B0C7")
-    static let test = Color(hex: "#FF375F")
+    /// Un solo colore per tutto Training (quello della sua icona), come fa Apple con le sue app:
+    /// le discipline si riconoscono dal simbolo. Gli altri colori solo dove dicono qualcosa
+    /// (com'è andata una seduta, i record, l'intensità di un blocco di corsa).
+    static let accento = Color(hex: "#FF453A")
+    static let corsa = accento
+    static let palestra = accento
+    static let mobilita = accento
+    static let test = accento
 
     static func di(_ tipo: String) -> (nome: String, icona: String, colore: Color) {
         switch tipo {
@@ -225,7 +229,7 @@ struct TrainingHubView: View {
         let domenica = Tempo.giornoSettimana(Tempo.oggi()) == 0
         let ultimo = q.ultimoCheckin.data.str ?? ""
         if domenica || ultimo.isEmpty || Tempo.giorniTra(ultimo, Tempo.oggi()) > 7 {
-            riga(icona: "heart.text.square.fill", colore: .rosaLife, titolo: "Check-in della settimana", sotto: "Sonno, fatica, dolore, peso e vita: un minuto, il coach lo legge") { foglio = "checkin" }
+            riga(icona: "heart.text.square.fill", colore: Disciplina.accento, titolo: "Check-in della settimana", sotto: "Sonno, fatica, dolore, peso e vita: un minuto, il coach lo legge") { foglio = "checkin" }
         }
     }
 
@@ -711,11 +715,11 @@ struct TrainingHubView: View {
             HStack(spacing: 0) {
                 cifra("Forma", String(format: "%+.0f", p.tsb.d), Color(hex: p.coloreForma.str ?? "#30D158"))
                 cifra("Fitness", String(format: "%.0f", p.ctl.d), Disciplina.corsa)
-                cifra("Fatica", String(format: "%.0f", p.atl.d), Color(hex: "#FF9500"))
+                cifra("Fatica", String(format: "%.0f", p.atl.d), Color.secondarioLife)
             }
             let serie = p.serie.list
             if serie.count > 3 {
-                GraficoLinee(serie: [(serie.map { $0.ctl.d }, Disciplina.corsa), (serie.map { $0.atl.d }, Color(hex: "#FF9500").opacity(0.8))])
+                GraficoLinee(serie: [(serie.map { $0.atl.d }, Color.secondarioLife.opacity(0.6)), (serie.map { $0.ctl.d }, Disciplina.accento)])
                     .frame(height: 110)
             }
             Text("Fitness = carico degli ultimi 42 giorni, fatica = ultimi 7. Forma sotto −20: troppa fatica.").font(.caption2).foregroundStyle(Color.secondarioLife)
@@ -738,7 +742,7 @@ struct TrainingHubView: View {
                     }
                 }
                 if pesi.count > 1 {
-                    GraficoLinee(serie: [(pesi.map { $0.pesoKg.d }, Color.rosaLife)], punti: true)
+                    GraficoLinee(serie: [(pesi.map { $0.pesoKg.d }, Disciplina.accento)], punti: true)
                         .frame(height: 90)
                 }
             }
@@ -763,7 +767,7 @@ struct TrainingHubView: View {
                     UIPasteboard.general.string = tra("coach.esportaRiepilogoCoach").t
                     avviso("Report copiato: incollalo a Claude")
                 }
-                riga(icona: "square.and.arrow.down.fill", colore: Color(hex: "#5E5CE6"), titolo: "Importa il piano da Claude", sotto: "Le sedute della settimana dopo, pronte su telefono e orologio") { foglio = "importa" }
+                riga(icona: "square.and.arrow.down.fill", colore: Disciplina.accento, titolo: "Importa il piano da Claude", sotto: "Le sedute della settimana dopo, pronte su telefono e orologio") { foglio = "importa" }
                 riga(icona: "stopwatch.fill", colore: Disciplina.test, titolo: "Registra un test", sotto: "3000 o 5000: i ritmi si aggiornano da soli") { foglio = "test" }
             }
         }

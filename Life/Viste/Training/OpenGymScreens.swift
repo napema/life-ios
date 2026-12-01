@@ -209,7 +209,7 @@ struct FoglioRoutineEdit: View {
                                 Button { esercizi.remove(at: i) } label: { Image(systemName: "trash").foregroundStyle(Color.pericoloLife) }.buttonStyle(.plain)
                             }
                         }
-                        PulsantePieno(testo: "Aggiungi esercizio", colore: Color(hex: "#0A84FF"), icona: "plus") { mostraSelettore = true }
+                        PulsantePieno(testo: "Aggiungi esercizio", colore: Disciplina.accento, icona: "plus") { mostraSelettore = true }
                     }
                 }
 
@@ -285,7 +285,7 @@ struct FoglioStrumentiPalestra: View {
                             .pickerStyle(.segmented)
                         }
                     }
-                    Text(dischi.testo.t).font(.headline).foregroundStyle(Color(hex: "#0A84FF"))
+                    Text(dischi.testo.t).font(.headline).foregroundStyle(Disciplina.accento)
 
                     if !dischi.perLato.list.isEmpty {
                         HStack(spacing: 6) {

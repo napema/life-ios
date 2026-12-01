@@ -240,7 +240,7 @@ struct AnteprimaEsercizio: View {
             } else {
                 Image(systemName: "dumbbell.fill")
                     .font(.system(size: lato * 0.36))
-                    .foregroundStyle(Color(hex: "#BF5AF2").opacity(0.45))
+                    .foregroundStyle(Disciplina.accento.opacity(0.45))
             }
         }
         .frame(width: lato, height: lato)
@@ -275,7 +275,7 @@ struct AnimazioneEsercizio: View {
                     .animation(.easeIn(duration: 0.18), value: videoPronto)
             } else {
                 ProgressView()
-                    .tint(Color(hex: "#BF5AF2"))
+                    .tint(Disciplina.accento)
                     .offset(y: 78)
             }
         }
