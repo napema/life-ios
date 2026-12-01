@@ -1,0 +1,97 @@
+# Compilazione di emergenza sul pool Intel (macos-15-intel + Xcode 26.3):
+# coda separata da macos-latest (Apple Silicon), stesso IPA e stessa pubblicazione su SideStore.
+name: Compila Life (Intel Veloce)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  compila-intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Seleziona Xcode 26 e strumenti
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$XCODE" ]; then
+            sudo xcode-select -s "$XCODE/Contents/Developer"
+          fi
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Compila per iPhone
+        run: |
+          set -o pipefail
+          xcodebuild -project Life.xcodeproj -scheme Life -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | { grep -E "error:|warning: unre|BUILD|\*\*" || true; }
+          test -x build/Build/Products/Release-iphoneos/Life.app/Life
+
+      - name: Elenco degli errori
+        if: failure()
+        run: grep -E "error:" build.log | sort -u | head -150 || true
+
+      - name: Crea l'IPA
+        run: |
+          rm -rf Payload && mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Life.app Payload/
+          zip -qry Life-senza-salute.ipa Payload
+          codesign --force --sign - Payload/Life.app/PlugIns/*.appex || true
+          codesign --force --sign - --entitlements Life/Life.entitlements Payload/Life.app
+          zip -qry Life.ipa Payload
+          rm -rf Payload/Life.app/PlugIns
+          zip -qry Life-senza-widget.ipa Payload
+          ls -lh Life.ipa Life-senza-widget.ipa Life-senza-salute.ipa
+
+      - name: Pubblica per SideStore
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSIONE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Payload/Life.app/Info.plist)
+          NUMERO=${{ github.run_number }}
+          DIMENSIONE=$(stat -f%z Life.ipa)
+          OGGI=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          URL="https://github.com/${{ github.repository }}/releases/download/ultima/Life.ipa"
+          cat > sorgente.json <<EOF
+          {
+            "name": "Life",
+            "identifier": "it.life.sorgente",
+            "apps": [{
+              "name": "Life",
+              "bundleIdentifier": "it.life.app",
+              "developerName": "Life",
+              "localizedDescription": "La mia app personale.",
+              "iconURL": "https://raw.githubusercontent.com/${{ github.repository }}/main/Life/Risorse/icona.png",
+              "appPermissions": {
+                "entitlements": [],
+                "privacy": {
+                  "NSCameraUsageDescription": "Per scattare le foto dei progressi di Mobilità.",
+                  "NSPhotoLibraryUsageDescription": "Per scegliere le foto dei progressi di Mobilità."
+                }
+              },
+              "versions": [{
+                "version": "$VERSIONE",
+                "buildVersion": "$NUMERO",
+                "date": "$OGGI",
+                "downloadURL": "$URL",
+                "size": $DIMENSIONE,
+                "minOSVersion": "26.1"
+              }]
+            }]
+          }
+          EOF
+          if gh release view ultima > /dev/null 2>&1; then
+            gh release upload ultima Life.ipa Life-senza-widget.ipa Life-senza-salute.ipa sorgente.json --clobber
+            gh release edit ultima --title "Life (build $NUMERO)"
+          else
+            gh release create ultima Life.ipa Life-senza-widget.ipa Life-senza-salute.ipa sorgente.json --title "Life (build $NUMERO)" --notes "Compilata da GitHub (Intel)."
+          fi
