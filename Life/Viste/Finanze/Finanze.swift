@@ -1277,13 +1277,18 @@ struct FoglioMovimento: View {
         let q = fin("piano.quotaDi")
         let gq = q.quota.d > 0 ? Double(attesa.imp) / q.quota.d : 0
         let adesso = Date().timeIntervalSince1970 * 1000
-        let candidate = fin("dati.vociLista").list.map { v -> J in
+        var candidate: [J] = []
+        for v in fin("dati.vociLista").list {
             var c = v
-            c["vista"] = fin("dati.statoVoce", v, .num(adesso))
-            return c
+            let vista = fin("dati.statoVoce", v, .num(adesso))
+            c["vista"] = vista
+            let stato = vista.t
+            if stato == "attesa" || stato == "sbloccata" {
+                candidate.append(c)
+            }
         }
-        .filter { $0.vista.t == "attesa" || $0.vista.t == "sbloccata" }
-        .sorted { abs($0.imp.d - Double(attesa.imp)) < abs($1.imp.d - Double(attesa.imp)) }
+        let impAtteso = Double(attesa.imp)
+        candidate.sort { abs($0.imp.d - impAtteso) < abs($1.imp.d - impAtteso) }
         return Pagina {
             VStack(spacing: 4) {
                 Text(euro(Double(attesa.imp))).font(.system(size: 42, weight: .semibold)).monospacedDigit()

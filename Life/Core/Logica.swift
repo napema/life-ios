@@ -325,7 +325,7 @@ final class Logica: ObservableObject {
         serratura.lock()
         let giro = giroRicordi
         // Prima quelle che lo schermo sta mostrando vecchie, poi le altre usate di recente
-        let recenti = ultimeLetture.sorted { $0.value > $1.value }.lazy.map(\.key).filter { !$0.percorso.hasPrefix("ui.") && (tutte || self.ricordati[$0] == nil) }.prefix(300).map { $0 }
+        let recenti = Array(ultimeLetture.sorted { $0.value > $1.value }.lazy.map(\.key).filter { !$0.percorso.hasPrefix("ui.") && (tutte || self.ricordati[$0] == nil) }.prefix(300))
         let mostrate = Set(vecchi.keys)
         let daFare = recenti.filter { mostrate.contains($0) } + recenti.filter { !mostrate.contains($0) }
         let cerano = !mostrate.isEmpty
