@@ -359,11 +359,15 @@ struct PlayerPalestra: View {
     private var serieTotali: Int { esercizi.reduce(0) { $0 + $1.serie.count } }
     private var serieFatte: Int { esercizi.reduce(0) { $0 + $1.serie.filter(\.fatta).count } }
     private var volumeTotale: Int {
-        Int(esercizi.reduce(0.0) { tot, ex in
-            tot + ex.serie.filter(\.fatta).reduce(0.0) { s, x in
-                s + (Double(x.kg.replacingOccurrences(of: ",", with: ".")) ?? 0) * (Double(x.rip) ?? 0)
+        var tot = 0.0
+        for ex in esercizi {
+            for x in ex.serie where x.fatta {
+                let k = Double(x.kg.replacingOccurrences(of: ",", with: ".")) ?? 0
+                let r = Double(x.rip) ?? 0
+                tot += k * r
             }
-        }.rounded())
+        }
+        return Int(tot.rounded())
     }
 
     private func etichettaTipo(_ t: String, idx: Int) -> String {
@@ -420,7 +424,7 @@ struct PlayerPalestra: View {
         let n = max(1, serieTarget)
         var serie: [SerieAttiva] = []
         for i in 0..<n {
-            let p = i < precSerie.count ? precSerie[i] : nil
+            let p: J? = i < precSerie.count ? precSerie[i] : nil
             let kgStr = p?.kg.num.map { $0 > 0 ? String(format: "%.1f", $0).replacingOccurrences(of: ".0", with: "") : "" } ?? ""
             let ripStr = p?.rip.int.map { $0 > 0 ? "\($0)" : ripBase } ?? ripBase
             let precTesto = p != nil ? "\(kgStr.isEmpty ? "0" : kgStr)×\(p?.rip.int ?? 0)" : ""
