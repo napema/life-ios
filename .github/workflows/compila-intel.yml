@@ -44,16 +44,11 @@ jobs:
         run: |
           rm -rf Payload && mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Life.app Payload/
-          # Life.ipa: senza permessi speciali (con l'Apple ID gratuito HealthKit non si firma; Salute passa dal Comando rapido)
+          # Life.ipa: una sola per tutto. Salute la attiva iLoader modificato (iloader-salute.exe) nel profilo di Apple
           zip -qry Life.ipa Payload
           rm -rf Payload/Life.app/PlugIns
           zip -qry Life-senza-widget.ipa Payload
-          rm -rf Payload && mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/Life.app Payload/
-          # Life-con-salute.ipa: con HealthKit, solo per chi firma con un account a pagamento
-          codesign --force --sign - Payload/Life.app/PlugIns/*.appex || true
-          codesign --force --sign - --entitlements Life/Life.entitlements Payload/Life.app
-          zip -qry Life-con-salute.ipa Payload
-          ls -lh Life.ipa Life-senza-widget.ipa Life-con-salute.ipa
+          ls -lh Life.ipa Life-senza-widget.ipa
 
       - name: Pubblica per SideStore
         env:
@@ -93,8 +88,10 @@ jobs:
           }
           EOF
           if gh release view ultima > /dev/null 2>&1; then
-            gh release upload ultima Life.ipa Life-senza-widget.ipa Life-con-salute.ipa sorgente.json --clobber
+            gh release delete-asset ultima Life-con-salute.ipa -y || true
+            gh release delete-asset ultima Life-senza-salute.ipa -y || true
+            gh release upload ultima Life.ipa Life-senza-widget.ipa sorgente.json --clobber
             gh release edit ultima --title "Life (build $NUMERO)"
           else
-            gh release create ultima Life.ipa Life-senza-widget.ipa Life-con-salute.ipa sorgente.json --title "Life (build $NUMERO)" --notes "Compilata da GitHub (Intel)."
+            gh release create ultima Life.ipa Life-senza-widget.ipa sorgente.json --title "Life (build $NUMERO)" --notes "Compilata da GitHub (Intel)."
           fi
