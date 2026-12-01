@@ -61,6 +61,56 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
             if quando <= adesso { continue }
             voci.append(Voce(id: id, quando: quando, titolo: n.titolo.t, corpo: n.corpo.t, apri: "modulo:rank"))
         }
+        // Training: il personal trainer. La mattina cosa c'è e cosa preparare, 45' prima «vai dritto»,
+        // la sera la versione minima se non è ancora fatta; il test, il check-in della domenica.
+        // Si ricalcola spesso (anche ogni 10' in sottofondo): una seduta fatta non suona più.
+        let oggi = Tempo.oggi()
+        let sedute = Logica.s.chiama("allenamenti.coach.seduteVive").list
+        let fatta: (J) -> Bool = { $0.stato.t == "fatto" || $0.stato.t == "minima" }
+        let ieri = Tempo.piuGiorni(oggi, -1)
+        let saltataIeri = sedute.contains { $0.data.t == ieri && !fatta($0) }
+        // Fatta anche se registrata da altre parti (la corsa dall'orologio, la palestra da un'altra seduta)
+        let corsaOggi = Logica.s.chiama("allenamenti.dati.corseVive").list.contains { $0.data.t == oggi }
+        let palestraOggi = Logica.s.chiama("allenamenti.coach.palestraLogVivi").list.contains { $0.data.t == oggi }
+        for x in sedute where x.data.t >= oggi && x.data.t <= Tempo.piuGiorni(oggi, 6) && x.stato.t == "aperto" {
+            guard let id = x.id.str else { continue }
+            if x.data.t == oggi, (x.tipo.t == "palestra" ? palestraOggi : corsaOggi) { continue }
+            let g = x.data.t
+            let ora = x.ora.str ?? "17:30"
+            let palestra = x.tipo.t == "palestra"
+            let test = x.tipo.t == "test"
+            let quanto = [x.km.d > 0 ? String(format: "%.1f km", x.km.d).replacingOccurrences(of: ".", with: ",") : nil, x.minuti.d > 0 ? "\(Int(x.minuti.d))'" : nil].compactMap { $0 }.joined(separator: " · ")
+            let borsa = palestra ? "borsa della palestra" : x.tapis.vero ? "borsa in macchina, si va sul tapis" : "scarpe e orologio carico"
+            let mattina = Tempo.istante(g, "07:15")
+            if mattina > adesso {
+                let spinta = g == oggi && saltataIeri ? " Ieri è saltata: oggi anche la minima conta." : ""
+                voci.append(Voce(id: "tr-m-\(id)", quando: mattina, titolo: "Oggi: \(x.titolo.t)", corpo: "Alle \(ora)\(quanto.isEmpty ? "" : " · \(quanto)") · \(borsa).\(spinta)", apri: "modulo:allenamenti"))
+            }
+            let vai = Tempo.istante(g, ora).addingTimeInterval(-45 * 60)
+            if vai > adesso {
+                voci.append(Voce(id: "tr-v-\(id)", quando: vai, titolo: "Tra 45': \(x.titolo.t)", corpo: "Vai dritto, non passare da casa. La seduta è pronta: parte con un tocco.", apri: "modulo:allenamenti"))
+            }
+            let sera = Tempo.istante(g, "20:30")
+            if sera > adesso, sera > Tempo.istante(g, ora) {
+                let minima = x.versioneMinima.minuti.int.map { "\($0)'" } ?? "20'"
+                voci.append(Voce(id: "tr-s-\(id)", quando: sera, titolo: "Non è ancora fatta", corpo: "\(x.titolo.t): la versione minima (\(minima)) conta come fatta. Adesso, prima del divano.", apri: "modulo:allenamenti"))
+            }
+            if test {
+                let vigilia = Tempo.istante(Tempo.piuGiorni(g, -1), "21:30")
+                if vigilia > adesso {
+                    voci.append(Voce(id: "tr-t-\(id)", quando: vigilia, titolo: "Domani: \(x.titolo.t)", corpo: "A letto entro le 23, cena leggera, niente schermi tardi. Domani alle \(ora).", apri: "modulo:allenamenti"))
+                }
+            }
+        }
+        // La domenica sera: il check-in della settimana (sonno, fatica, dolore, peso, vita)
+        let giorniADomenica = (7 - Tempo.giornoSettimana(oggi)) % 7
+        let domenica = Tempo.piuGiorni(oggi, giorniADomenica)
+        let ultimoCheckin = Logica.s.chiama("allenamenti.coach.checkinsVivi").list.first?.data.str ?? ""
+        let checkin = Tempo.istante(domenica, "20:00")
+        if checkin > adesso, ultimoCheckin < Tempo.piuGiorni(domenica, -2), !sedute.isEmpty {
+            voci.append(Voce(id: "tr-c-\(domenica)", quando: checkin, titolo: "Check-in della settimana", corpo: "Un minuto: sonno, fatica, dolore, peso e vita. Il coach lo legge per la settimana nuova.", apri: "modulo:allenamenti"))
+        }
+
         voci.sort { $0.quando < $1.quando }
         let scelte = voci.prefix(Self.massimo)
         let centro = UNUserNotificationCenter.current()

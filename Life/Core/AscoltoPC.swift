@@ -52,8 +52,12 @@ final class AscoltoPC: NSObject, ObservableObject, CLLocationManagerDelegate {
         gestore.startUpdatingLocation()
         gestore.startMonitoringSignificantLocationChanges()
         guard timer == nil else { return }
+        var giri = 0
         let t = Timer(timeInterval: 20, repeats: true) { _ in
             Task { @MainActor in await Notifiche.s.controllaVassoio() }
+            // ogni 10 minuti i promemoria (Training compreso) si rifanno: una seduta fatta non suona più
+            giri += 1
+            if giri % 30 == 0 { Notifiche.s.riprogramma() }
         }
         t.tolerance = 5
         RunLoop.main.add(t, forMode: .common)

@@ -416,6 +416,7 @@ struct PlayerCorsa: View {
             ]])
         }
         avviso("Corsa salvata.")
+        Notifiche.s.riprogramma()
     }
 
     private func fermaTutto() {

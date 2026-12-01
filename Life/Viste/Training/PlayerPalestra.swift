@@ -211,6 +211,7 @@ struct PlayerPalestra: View {
             }),
         ]
         let salvato = tra("coach.salvaPalestraLog", payload)
+        Notifiche.s.riprogramma()
         BozzaStore.salva(nil)
         SessionePalestra.attiva = nil
         LiveAttivita.s.termina()

@@ -136,6 +136,10 @@ struct Home: View {
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 26) {
+                // Il personal trainer: la seduta di oggi sta in cima finché non è fatta
+                let tr = logica.chiama("allenamenti.coach.quadroV2", .str(oggi), .n(0))
+                cartaAllenamento(tr)
+
                 eroe(q, prossima, oraMin, restano: restano.count)
 
                 // Il colpo d'occhio: tre tessere uguali, sempre sulla stessa riga
@@ -450,9 +454,75 @@ struct Home: View {
         let colore: Color?
     }
 
+    /// La seduta di oggi in cima alla Home, finché non è fatta: cosa, quando, e un tocco per partire.
+    @ViewBuilder
+    private func cartaAllenamento(_ tr: J) -> some View {
+        let sedute = tr.seduteOggi.list
+        let fatta: (J) -> Bool = { ["verde", "giallo", "arancione"].contains($0.conformita.stato.t) || $0.stato.t == "fatto" || $0.stato.t == "minima" }
+        if let s = sedute.first(where: { !fatta($0) }) {
+            let rosso = Color(hex: "#FF453A")
+            let icona = s.tipo.t == "palestra" ? "dumbbell.fill" : s.tipo.t == "test" ? "stopwatch.fill" : "figure.run"
+            let ora = s.ora.str ?? ""
+            let quanto = [s.km.d > 0 ? String(format: "%.1f km", s.km.d).replacingOccurrences(of: ".", with: ",") : nil, s.minuti.d > 0 ? "\(Int(s.minuti.d))'" : nil].compactMap { $0 }.joined(separator: " · ")
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: icona).font(.subheadline.weight(.semibold)).foregroundStyle(rosso)
+                    Text("ALLENAMENTO DI OGGI").font(.caption.weight(.bold)).foregroundStyle(rosso)
+                    Spacer()
+                    if !ora.isEmpty { Text(ora).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Color.secondarioLife) }
+                }
+                Text(s.titolo.t).font(.title2.weight(.bold)).lineLimit(2)
+                if !quanto.isEmpty || !s.sottotitolo.t.isEmpty {
+                    Text(quanto.isEmpty ? s.sottotitolo.t : quanto).font(.subheadline).foregroundStyle(Color.secondarioLife).lineLimit(2)
+                }
+                HStack(spacing: 10) {
+                    Button { apriTraining() } label: {
+                        Label("Allenati", systemImage: "play.fill").font(.headline).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 46).background(rosso, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    if !s.versioneMinima.isNull {
+                        Button { apriTraining() } label: {
+                            Text("Minima \(s.versioneMinima.minuti.int.map { "\($0)'" } ?? "")").font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(height: 46).background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(LinearGradient(colors: [rosso.opacity(0.18), Color.cartaLife], startPoint: .top, endPoint: .center), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        } else if let s = sedute.first {
+            Button { apriTraining() } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(Color.successoLife)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Allenamento fatto").font(.subheadline.weight(.semibold))
+                        Text(s.titolo.t).font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.terziarioLife)
+                }
+                .padding(14)
+                .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func apriTraining() {
+        tocco()
+        Instradatore.s.schedaIniziale = "oggi"
+        if let m = Modulo.di("allenamenti") { apriModulo(m) }
+    }
+
     private func righeModuli(tra: J, mob: J, rnk: J) -> [RigaModulo] {
         var r: [RigaModulo] = []
-        if !tra.isNull, let m = Modulo.di("allenamenti") { r.append(RigaModulo(modulo: m, valore: tra.valore.t, sotto: tra.dettaglio.t, colore: nil)) }
+        if let m = Modulo.di("allenamenti") {
+            // Training: la costanza della settimana (l'obiettivo è l'85% delle sedute)
+            let a = logica.chiama("allenamenti.coach.quadroV2", .str(Tempo.oggi()), .n(0)).aderenza
+            let tot = a.totali.int ?? 0
+            r.append(RigaModulo(modulo: m, valore: tot > 0 ? "\(a.perc.int ?? 0)%" : "—", sotto: tot > 0 ? "\(a.fatte.int ?? 0) di \(tot) sedute questa settimana" : "Nessun piano questa settimana", colore: tot > 0 && (a.perc.int ?? 0) >= 85 ? .successoLife : nil))
+        }
         // (la mobilità è dentro Training: niente riga sua)
         if let m = Modulo.di("rank") {
             if let o = rnk.ontrack.list.first {
