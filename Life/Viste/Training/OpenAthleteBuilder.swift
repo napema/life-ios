@@ -9,42 +9,38 @@ struct ProfileChartView: View {
     let profilo: J
     var altezza: CGFloat = 54
 
+    /// I blocchi letti una volta sola (prima si rileggevano dal JSON a ogni disegno).
+    private struct Blocco { let inizio: Double; let durata: Double; let livello: Double; let colore: Color; let forma: Int }
+
     var body: some View {
-        let segs = profilo.segmenti.list
         let tot = max(1.0, profilo.totaleSec.d)
-        if segs.isEmpty {
+        let blocchi: [Blocco] = profilo.segmenti.list.map { s in
+            let i = s.intensita.t
+            return Blocco(inizio: s.startSec.d / tot, durata: s.durataSec.d / tot, livello: max(0.18, min(1.0, s.livello.d / 5.0)),
+                          colore: Color(hex: s.colore.str ?? "#FF9500"), forma: i == "warmup" ? 1 : i == "cooldown" ? 2 : 0)
+        }
+        if blocchi.isEmpty {
             EmptyView()
         } else {
-            GeometryReader { g in
-                let w = g.size.width
-                let h = g.size.height
-                ZStack(alignment: .bottomLeading) {
-                    ForEach(Array(segs.enumerated()), id: \.offset) { _, s in
-                        let x = CGFloat(s.startSec.d / tot) * w
-                        let sw = max(2, CGFloat(s.durataSec.d / tot) * w - 1.5)
-                        let lvl = max(0.18, min(1.0, s.livello.d / 5.0))
-                        let bh = CGFloat(lvl) * (h - 2)
-                        let col = Color(hex: s.colore.str ?? "#FF9500")
-                        let inten = s.intensita.t
-                        Path { p in
-                            if inten == "warmup" {
-                                p.move(to: CGPoint(x: x, y: h))
-                                p.addLine(to: CGPoint(x: x, y: h - bh * 0.45))
-                                p.addLine(to: CGPoint(x: x + sw, y: h - bh))
-                                p.addLine(to: CGPoint(x: x + sw, y: h))
-                                p.closeSubpath()
-                            } else if inten == "cooldown" {
-                                p.move(to: CGPoint(x: x, y: h))
-                                p.addLine(to: CGPoint(x: x, y: h - bh))
-                                p.addLine(to: CGPoint(x: x + sw, y: h - bh * 0.45))
-                                p.addLine(to: CGPoint(x: x + sw, y: h))
-                                p.closeSubpath()
-                            } else {
-                                p.addRoundedRect(in: CGRect(x: x, y: h - bh, width: sw, height: bh), cornerSize: CGSize(width: 3, height: 3))
-                            }
-                        }
-                        .fill(col.gradient)
+            // Un solo Canvas: si disegna in un colpo, niente viste per ogni blocco (era la causa degli scatti)
+            Canvas { ctx, dim in
+                let w = dim.width, h = dim.height
+                for b in blocchi {
+                    let x = CGFloat(b.inizio) * w
+                    let sw = max(2, CGFloat(b.durata) * w - 1.5)
+                    let bh = CGFloat(b.livello) * (h - 2)
+                    var p = Path()
+                    switch b.forma {
+                    case 1:
+                        p.move(to: CGPoint(x: x, y: h)); p.addLine(to: CGPoint(x: x, y: h - bh * 0.45))
+                        p.addLine(to: CGPoint(x: x + sw, y: h - bh)); p.addLine(to: CGPoint(x: x + sw, y: h)); p.closeSubpath()
+                    case 2:
+                        p.move(to: CGPoint(x: x, y: h)); p.addLine(to: CGPoint(x: x, y: h - bh))
+                        p.addLine(to: CGPoint(x: x + sw, y: h - bh * 0.45)); p.addLine(to: CGPoint(x: x + sw, y: h)); p.closeSubpath()
+                    default:
+                        p.addRoundedRect(in: CGRect(x: x, y: h - bh, width: sw, height: bh), cornerSize: CGSize(width: 3, height: 3))
                     }
+                    ctx.fill(p, with: .color(b.colore))
                 }
             }
             .frame(height: altezza)

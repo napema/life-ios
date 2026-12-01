@@ -44,6 +44,7 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSSupportsLiveActivities: true
+        CADisableMinimumFrameDurationOnPhone: true
         NSHealthShareUsageDescription: Per leggere la frequenza cardiaca e le calorie degli allenamenti registrati dall'orologio.
         NSHealthUpdateUsageDescription: Per salvare in Salute gli allenamenti di palestra e di corsa fatti con Life (durata, calorie), come faceva Hevy.
         UIBackgroundModes:

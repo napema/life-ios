@@ -237,6 +237,12 @@ struct PlayerPalestra: View {
                     if e.idMedia != nil {
                         Button { if let id = e.idMedia, let v = IndiceEsercizi.s.voce(id) { animazione = v } } label: { Label("Come si fa", systemImage: "play.rectangle") }
                     }
+                    if e.serie.count > 1 {
+                        Button("Togli l'ultima serie", role: .destructive) {
+                            ex.wrappedValue.serie.removeLast()
+                            salvaBozza()
+                        }
+                    }
                     Divider()
                     Button("Togli l'esercizio", role: .destructive) {
                         esercizi.removeAll { $0.id == e.id }
@@ -287,18 +293,13 @@ struct PlayerPalestra: View {
     private func rigaSerie(ex: Binding<EsercizioAttivo>, serie s: Binding<SerieAttiva>, indice: Int) -> some View {
         let fatta = s.wrappedValue.fatta
         return HStack(spacing: 8) {
-            Menu {
-                Button("Normale") { s.wrappedValue.tipo = "normale"; salvaBozza() }
-                Button("Riscaldamento (W)") { s.wrappedValue.tipo = "risc"; salvaBozza() }
-                Button("Drop set (D)") { s.wrappedValue.tipo = "drop"; salvaBozza() }
-                Button("A cedimento (F)") { s.wrappedValue.tipo = "cedimento"; salvaBozza() }
-                Divider()
-                Button("Togli la serie", role: .destructive) {
-                    if ex.wrappedValue.serie.count > 1 {
-                        ex.wrappedValue.serie.removeAll { $0.id == s.wrappedValue.id }
-                        salvaBozza()
-                    }
-                }
+            // Tocchi il numero: normale → W (riscaldamento) → D (drop) → F (cedimento) → normale
+            Button {
+                tocco()
+                let giro = ["normale", "risc", "drop", "cedimento"]
+                let i = giro.firstIndex(of: s.wrappedValue.tipo) ?? 0
+                s.wrappedValue.tipo = giro[(i + 1) % giro.count]
+                salvaBozza()
             } label: {
                 Text(etichetta(s.wrappedValue.tipo, indice))
                     .font(.subheadline.weight(.bold)).monospacedDigit()
@@ -306,6 +307,7 @@ struct PlayerPalestra: View {
                     .foregroundStyle(coloreTipo(s.wrappedValue.tipo))
                     .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
+            .buttonStyle(.plain)
 
             Text(s.wrappedValue.prec.isEmpty ? "—" : s.wrappedValue.prec)
                 .font(.caption).monospacedDigit().foregroundStyle(Color.secondarioLife)

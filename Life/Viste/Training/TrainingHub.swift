@@ -1,4 +1,3 @@
-import Charts
 import SwiftUI
 
 // Training: il sistema che collega coach (Claude), telefono, orologio e palestra.
@@ -559,7 +558,7 @@ struct TrainingHubView: View {
         let c = s.conformita
         let striscia = c.stato.t == "grigio" ? d.colore.opacity(0.35) : Color(hex: c.colore.str ?? "#8E8E93")
         return HStack(spacing: 0) {
-            Rectangle().fill(striscia).frame(width: 4)
+            RoundedRectangle(cornerRadius: 2, style: .continuous).fill(striscia).frame(width: 4).padding(.vertical, 6).padding(.leading, 5)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Image(systemName: d.icona).font(.caption.weight(.semibold)).foregroundStyle(d.colore)
@@ -574,7 +573,6 @@ struct TrainingHubView: View {
             .padding(10)
         }
         .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func ritmi(_ q: J) -> some View {
@@ -717,14 +715,8 @@ struct TrainingHubView: View {
             }
             let serie = p.serie.list
             if serie.count > 3 {
-                Chart {
-                    ForEach(Array(serie.enumerated()), id: \.offset) { i, r in
-                        LineMark(x: .value("Giorno", i), y: .value("Valore", r.ctl.d), series: .value("Curva", "Fitness")).foregroundStyle(Disciplina.corsa)
-                        LineMark(x: .value("Giorno", i), y: .value("Valore", r.atl.d), series: .value("Curva", "Fatica")).foregroundStyle(Color(hex: "#FF9500").opacity(0.8))
-                    }
-                }
-                .chartXAxis(.hidden)
-                .frame(height: 110)
+                GraficoLinee(serie: [(serie.map { $0.ctl.d }, Disciplina.corsa), (serie.map { $0.atl.d }, Color(hex: "#FF9500").opacity(0.8))])
+                    .frame(height: 110)
             }
             Text("Fitness = carico degli ultimi 42 giorni, fatica = ultimi 7. Forma sotto −20: troppa fatica.").font(.caption2).foregroundStyle(Color.secondarioLife)
         }
@@ -746,15 +738,8 @@ struct TrainingHubView: View {
                     }
                 }
                 if pesi.count > 1 {
-                    Chart {
-                        ForEach(Array(pesi.enumerated()), id: \.offset) { i, c in
-                            LineMark(x: .value("Settimana", i), y: .value("Kg", c.pesoKg.d)).foregroundStyle(Color.rosaLife)
-                            PointMark(x: .value("Settimana", i), y: .value("Kg", c.pesoKg.d)).foregroundStyle(Color.rosaLife)
-                        }
-                    }
-                    .chartXAxis(.hidden)
-                    .chartYScale(domain: .automatic(includesZero: false))
-                    .frame(height: 90)
+                    GraficoLinee(serie: [(pesi.map { $0.pesoKg.d }, Color.rosaLife)], punti: true)
+                        .frame(height: 90)
                 }
             }
         }
@@ -931,6 +916,32 @@ struct TrainingHubView: View {
                 sincronizzo = false
                 avviso(esito.messaggio, errore: !esito.ok)
                 if !esito.ok, esito.messaggio.contains("Configura") { foglio = "garmin" }
+            }
+        }
+    }
+}
+
+/// Grafico a linee leggero (un solo Canvas): Swift Charts ricalcolava tutto a ogni movimento della
+/// barra in basso e faceva scattare lo scorrimento.
+struct GraficoLinee: View {
+    let serie: [([Double], Color)]
+    var punti = false
+
+    var body: some View {
+        let tutti = serie.flatMap { $0.0 }
+        let minimo = tutti.min() ?? 0
+        let massimo = tutti.max() ?? 1
+        let ampiezza = max(0.0001, massimo - minimo)
+        Canvas { ctx, dim in
+            for (valori, colore) in serie where valori.count > 1 {
+                let passo = dim.width / CGFloat(valori.count - 1)
+                var linea = Path()
+                for (i, v) in valori.enumerated() {
+                    let pt = CGPoint(x: CGFloat(i) * passo, y: dim.height - 4 - CGFloat((v - minimo) / ampiezza) * (dim.height - 8))
+                    if i == 0 { linea.move(to: pt) } else { linea.addLine(to: pt) }
+                    if punti { ctx.fill(Path(ellipseIn: CGRect(x: pt.x - 3, y: pt.y - 3, width: 6, height: 6)), with: .color(colore)) }
+                }
+                ctx.stroke(linea, with: .color(colore), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
             }
         }
     }
