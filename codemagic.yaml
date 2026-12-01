@@ -12,13 +12,7 @@ workflows:
         # brew non si aggiorna prima di installare (prendeva minuti a ogni build)
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_INSTALL_CLEANUP: "1"
-    triggering:
-      events:
-        - push
-      branch_patterns:
-        - pattern: main
-          include: true
-      cancel_previous_builds: true
+    # Solo a mano (Start new build): la compilazione automatica la fa GitHub Actions (.github/workflows/compila.yml)
     # La sola logica arriva ai telefoni da sé: non serve un'IPA nuova
     when:
       changeset:

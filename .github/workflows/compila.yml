@@ -9,6 +9,11 @@ on:
       - logica/**
       - README.md
   workflow_dispatch:
+    inputs:
+      prove:
+        description: "Anche screenshot dal simulatore e prove col dito (lento)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -24,7 +29,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # La compilazione della volta prima: Xcode rifà solo i file cambiati (da ~25 a pochi minuti)
+      - name: Cache della compilazione
+        uses: actions/cache@v4
+        with:
+          path: build
+          key: derived-${{ runner.os }}-${{ hashFiles('project.yml') }}-${{ github.sha }}
+          restore-keys: |
+            derived-${{ runner.os }}-${{ hashFiles('project.yml') }}-
+
       - name: Strumenti
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
           brew install xcodegen
           xcodebuild -version
@@ -45,13 +62,18 @@ jobs:
 
       - name: Crea l'IPA
         run: |
-          mkdir -p Payload
+          rm -rf Payload && mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Life.app Payload/
+          # La riserva senza permessi, se chi firma rifiuta quello di Salute
+          zip -qry Life-senza-salute.ipa Payload
+          # Il permesso di Salute (HealthKit) dentro l'app: una firma «ad hoc» lo porta con sé
+          codesign --force --sign - Payload/Life.app/PlugIns/*.appex || true
+          codesign --force --sign - --entitlements Life/Life.entitlements Payload/Life.app
           zip -qry Life.ipa Payload
           # La riserva, se chi firma non accetta l'estensione dei widget
           rm -rf Payload/Life.app/PlugIns
           zip -qry Life-senza-widget.ipa Payload
-          ls -lh Life.ipa Life-senza-widget.ipa
+          ls -lh Life.ipa Life-senza-widget.ipa Life-senza-salute.ipa
 
       - name: Pubblica per SideStore
         if: github.ref == 'refs/heads/main'
@@ -92,13 +114,14 @@ jobs:
           }
           EOF
           if gh release view ultima > /dev/null 2>&1; then
-            gh release upload ultima Life.ipa Life-senza-widget.ipa sorgente.json --clobber
+            gh release upload ultima Life.ipa Life-senza-widget.ipa Life-senza-salute.ipa sorgente.json --clobber
             gh release edit ultima --title "Life (build $NUMERO)"
           else
-            gh release create ultima Life.ipa Life-senza-widget.ipa sorgente.json --title "Life (build $NUMERO)" --notes "Compilata da GitHub."
+            gh release create ultima Life.ipa Life-senza-widget.ipa Life-senza-salute.ipa sorgente.json --title "Life (build $NUMERO)" --notes "Compilata da GitHub."
           fi
 
       - name: Screenshot dal simulatore
+        if: github.event_name == 'workflow_dispatch' && inputs.prove
         continue-on-error: true
         run: |
           set -x
@@ -126,6 +149,7 @@ jobs:
           xcrun simctl io "$SIM" screenshot "screenshot/avvio-vero.png"
 
       - name: Prova il dito sul Calendario
+        if: github.event_name == 'workflow_dispatch' && inputs.prove
         continue-on-error: true
         timeout-minutes: 15
         run: |
@@ -140,6 +164,7 @@ jobs:
           exit $STATO
 
       - name: Prova l'aggiornamento della logica
+        if: github.event_name == 'workflow_dispatch' && inputs.prove
         continue-on-error: true
         run: |
           set -x
@@ -194,6 +219,7 @@ jobs:
           name: risultati
           path: |
             Life.ipa
+            Life-senza-salute.ipa
             build.log
             build-sim.log
             prove.log
