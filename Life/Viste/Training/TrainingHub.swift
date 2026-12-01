@@ -1,14 +1,10 @@
 import SwiftUI
 import Charts
 
-// TrainingHub.swift — Il nuovo Training unificato (OpenAthlete + OpenGym + Mobilità + Garmin + Claude Coach)
-// in stile iOS 26/27 Liquid Glass.
-//
-// 4 schede:
-// - Oggi: max 2 tocchi per avviare la seduta di oggi (Tapis/Outdoor o Palestra) + Versione minima + Mobilità 10 min
-// - Piano: calendario settimanale stile TrainingPeaks con colori di conformità, aderenza ≥85%, invio diretto a Garmin
-// - Palestra: stile OpenGym/Hevy, limitazione spalla, avvio rapido, libreria esercizi e storico con volumi e PR
-// - Andamento: proiezione 5000m sub-20, ritmi + velocità tapis Precor km/h, peso/vita, corse Garmin, Impostazioni & Coach
+// TrainingHub.swift — Unione completa di OpenAthlete (corsa, Session Builder, ProfileChart, PMC CTL/ATL/TSB,
+// conformità TrainingPeaks, sync Garmin Personal API + Intervals.icu) + OpenGym (libreria 478 esercizi IT,
+// recupero muscolare esponenziale, routine editor, player palestra crash-safe con dischi/warmup/PR/timer) +
+// Mobilità 10 min integrata nel flusso, tutto in stile nativo iOS 26/27 Liquid Glass.
 
 struct SedutaAperta: Identifiable {
     let s: J
@@ -20,6 +16,17 @@ struct PalestraAperta: Identifiable {
     let s: J?
     let titolo: String
     let minima: Bool
+    var id = UUID().uuidString
+}
+
+struct BuilderAperto: Identifiable {
+    let s: J?
+    let data: String
+    var id = UUID().uuidString
+}
+
+struct RoutineAperta: Identifiable {
+    let r: J?
     var id = UUID().uuidString
 }
 
@@ -36,6 +43,10 @@ struct TrainingHubView: View {
     @State private var playerCorsa: SedutaAperta?
     @State private var playerPalestra: PalestraAperta?
     @State private var playerMobilita: IdTesto?
+    @State private var builderAperto: BuilderAperto?
+    @State private var routineAperta: RoutineAperta?
+    @State private var mostraLibreria = false
+    @State private var mostraStrumenti = false
     @State private var mostraImportCoach = false
     @State private var mostraCheckin = false
     @State private var mostraGarmin = false
@@ -51,6 +62,7 @@ struct TrainingHubView: View {
     private let verde = Color(hex: "#30D158")
     private let giallo = Color(hex: "#FFD60A")
     private let arancio = Color(hex: "#FF9500")
+    private let blu = Color(hex: "#0A84FF")
 
     private var titoloNav: String {
         switch scheda {
@@ -84,6 +96,7 @@ struct TrainingHubView: View {
                 .accessibilityLabel("Sync Garmin")
 
                 Menu {
+                    Button { builderAperto = BuilderAperto(s: nil, data: Tempo.oggi()) } label: { Label("Nuova corsa (Session Builder)", systemImage: "slider.horizontal.below.rectangle") }
                     Button { mostraImportCoach = true } label: { Label("Importa piano da Claude", systemImage: "sparkles") }
                     Button { mostraCheckin = true } label: { Label("Check-in domenicale", systemImage: "heart.text.square") }
                     Button {
@@ -91,6 +104,8 @@ struct TrainingHubView: View {
                         avviso("Report settimanale copiato per Claude.")
                     } label: { Label("Copia report per Claude", systemImage: "doc.on.doc") }
                     Divider()
+                    Button { mostraLibreria = true } label: { Label("Libreria 478 esercizi", systemImage: "books.vertical") }
+                    Button { mostraStrumenti = true } label: { Label("Dischi, 1RM & Riscaldamento", systemImage: "wrench.and.screwdriver") }
                     Button { mostraTest = true } label: { Label("Registra test 3000m / 5000m", systemImage: "stopwatch") }
                     Button { mostraImpostazioni = true } label: { Label("Impostazioni e zone FC", systemImage: "gearshape") }
                 } label: {
@@ -111,6 +126,10 @@ struct TrainingHubView: View {
         .fullScreenCover(item: $playerMobilita) { m in
             PlayerMobilita(tipo: m.id)
         }
+        .sheet(item: $builderAperto) { b in FoglioSessionBuilder(seduta: b.s, dataIniziale: b.data) }
+        .sheet(item: $routineAperta) { r in FoglioRoutineEdit(routine: r.r) }
+        .sheet(isPresented: $mostraLibreria) { VistaLibreriaEsercizi() }
+        .sheet(isPresented: $mostraStrumenti) { FoglioStrumentiPalestra() }
         .sheet(isPresented: $mostraImportCoach) { FoglioCoachImport() }
         .sheet(isPresented: $mostraCheckin) { FoglioCheckin() }
         .sheet(isPresented: $mostraGarmin) { FoglioGarminSync() }
@@ -130,58 +149,56 @@ struct TrainingHubView: View {
         .sheet(item: $fitFile) { f in CondividiFile(url: f.url) }
     }
 
-    // MARK: - Tab 1: OGGI (max 2 tocchi per partire!)
+    // MARK: - Tab 1: OGGI
 
     @ViewBuilder
     private func vistaOggi(_ q: J) -> some View {
         let seduteOggi = q.seduteOggi.list
         let bozza = BozzaStore.carica()
 
-        // Ripresa crash-safe se c'era una seduta palestra aperta!
         if let bozza, !bozza.esercizi.isEmpty {
             Blocco(eti: "Seduta in corso", etiDx: "Riprendi", tono: accento) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(bozza.titolo).font(.headline)
-                        Text("\(bozza.esercizi.count) esercizi salvati in bozza").font(.caption).foregroundStyle(Color.secondarioLife)
+                        Text("\(bozza.esercizi.count) esercizi salvati offline").font(.caption).foregroundStyle(Color.secondarioLife)
                     }
                     Spacer()
                     Button("Riprendi") {
                         playerPalestra = PalestraAperta(s: nil, titolo: bozza.titolo, minima: bozza.minima)
                     }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(accento, in: Capsule())
                 }
             }
         }
 
-        // Card di OGGI
         if !seduteOggi.isEmpty {
             ForEach(seduteOggi, id: \.id) { s in
                 cardSedutaOggi(s)
             }
         } else if q.settimana.giorni.list.flatMap(\.sedute.list).isEmpty {
-            // Primo avvio: nessun piano ancora importato
             Carta {
                 VStack(alignment: .leading, spacing: 10) {
-                    Label("Nessun piano attivo", systemImage: "sparkles").font(.headline).foregroundStyle(accento)
-                    Text("Importa il piano generato da Claude Chat oppure carica subito la settimana tipo Sub-20 (4 corse + Gambe/Core spalla-safe + mobilità).")
+                    Label("Piano TrainingPeaks / OpenAthlete", systemImage: "sparkles").font(.headline).foregroundStyle(accento)
+                    Text("Importa il piano JSON da Claude Chat, crea una corsa col Session Builder, oppure carica la settimana tipo Sub-20 spalla-safe.")
                         .font(.subheadline).foregroundStyle(Color.secondarioLife)
-                    PulsantePieno(testo: "Importa piano da Claude", colore: accento, icona: "square.and.arrow.down") {
-                        mostraImportCoach = true
-                    }
-                    PulsantePieno(testo: "Carica settimana tipo Sub-20", colore: Color(hex: "#0A84FF"), icona: "bolt.fill") {
-                        _ = tra("coach.creaSettimanaEsempio")
-                        avviso("Settimana Sub-20 pronta!")
+                    PulsantePieno(testo: "Importa piano da Claude", colore: accento, icona: "square.and.arrow.down") { mostraImportCoach = true }
+                    HStack(spacing: 8) {
+                        PulsantePieno(testo: "Settimana Sub-20", colore: blu, icona: "bolt.fill") {
+                            _ = tra("coach.creaSettimanaEsempio")
+                            avviso("Settimana Sub-20 caricata!")
+                        }
+                        PulsantePieno(testo: "Session Builder", colore: Color(uiColor: .systemGray), icona: "slider.horizontal.below.rectangle") {
+                            builderAperto = BuilderAperto(s: nil, data: Tempo.oggi())
+                        }
                     }
                 }
             }
         } else {
-            // Giorno di riposo
             Blocco(eti: "Oggi", etiDx: "Recupero") {
-                Text("Nessuna seduta pesante oggi. Recupera bene o fai 10 minuti di mobilità.")
+                Text("Giorno di recupero. Puoi fare 10 minuti di mobilità o anticipare la prossima seduta.")
                     .font(.subheadline).foregroundStyle(Color.secondarioLife)
                 if !q.prossima.isNull {
                     Divider()
@@ -198,59 +215,56 @@ struct TrainingHubView: View {
             }
         }
 
-        // Mobilità attaccata al flusso di oggi!
+        // Mobilità 10 min integrata
         Blocco(eti: "Mobilità post-seduta", etiDx: "10 min · Anche, caviglie, collo") {
             HStack(spacing: 12) {
                 Image(systemName: "figure.flexibility")
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(cianoMob)
+                    .font(.title2.weight(.semibold)).foregroundStyle(cianoMob)
                     .frame(width: 44, height: 44)
                     .background(cianoMob.opacity(0.16), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Mobilità guidata").font(.subheadline.weight(.semibold))
-                    Text("Subito dopo corsa o palestra, senza cambiare app.").font(.caption).foregroundStyle(Color.secondarioLife)
+                    Text("Attaccata alla seduta, senza cambiare modulo.").font(.caption).foregroundStyle(Color.secondarioLife)
                 }
                 Spacer()
                 Button("Avvia") {
                     tocco()
                     playerMobilita = IdTesto(id: seduteOggi.first?.mobilita.tipo.str ?? "post-corsa")
                 }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .background(cianoMob, in: Capsule())
             }
         }
 
-        // Mini barra settimana (aderenza a colpo d'occhio in 5 secondi!)
         barraAderenza(q)
 
-        // Azioni rapide Coach & Garmin
+        // Stato forma rapido (PMC OpenAthlete)
+        let p = q.pmc
+        Blocco(eti: "Forma fisica (PMC)", etiDx: p.zonaForma.t) {
+            HStack(spacing: 10) {
+                Dato(etichetta: "Fitness (CTL)", valore: String(format: "%.0f", p.ctl.d))
+                Dato(etichetta: "Fatica (ATL)", valore: String(format: "%.0f", p.atl.d))
+                Dato(etichetta: "Forma (TSB)", valore: String(format: "%+.0f", p.tsb.d), colore: Color(hex: p.coloreForma.str ?? "#30D158"))
+            }
+        }
+
         HStack(spacing: 10) {
-            Button {
-                tocco()
-                mostraCheckin = true
-            } label: {
+            Button { tocco(); mostraCheckin = true } label: {
                 Carta(padding: 12) {
                     Image(systemName: "heart.text.square.fill").font(.title3).foregroundStyle(verde)
                     Text("Check-in").font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
                     Text("1 min · domenica").font(.caption2).foregroundStyle(Color.secondarioLife)
                 }
-            }
-            .buttonStyle(.plain)
+            }.buttonStyle(.plain)
 
-            Button {
-                tocco()
-                sincronizzaGarminRapido()
-            } label: {
+            Button { tocco(); sincronizzaGarminRapido() } label: {
                 Carta(padding: 12) {
-                    Image(systemName: "applewatch.radiowaves.left.and.right").font(.title3).foregroundStyle(Color(hex: "#0A84FF"))
+                    Image(systemName: "applewatch.radiowaves.left.and.right").font(.title3).foregroundStyle(blu)
                     Text(syncCorseInCorso ? "Sync…" : "Sync Garmin").font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
                     Text("Scarica corse").font(.caption2).foregroundStyle(Color.secondarioLife)
                 }
-            }
-            .buttonStyle(.plain)
-            .disabled(syncCorseInCorso)
+            }.buttonStyle(.plain).disabled(syncCorseInCorso)
         }
     }
 
@@ -258,18 +272,16 @@ struct TrainingHubView: View {
         let conf = s.conformita
         let colStato = Color(hex: conf.colore.str ?? "#8E8E93")
         let eCorsa = s.tipo.t == "corsa" || s.tipo.t == "test"
-        let fatta = conf.stato.t == "verde" || conf.stato.t == "giallo" || conf.stato.t == "arancione"
+        let fatta = ["verde", "giallo", "arancione"].contains(conf.stato.t)
         return Carta {
             HStack(spacing: 8) {
                 Text(s.tapis.vero ? "TAPIS PRECOR" : eCorsa ? "CORSA OUTDOOR" : "PALESTRA")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(accento)
+                    .font(.caption2.weight(.bold)).foregroundStyle(accento)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(accento.opacity(0.14), in: Capsule())
                 Spacer()
                 Text(conf.etichetta.str ?? "Oggi")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(colStato)
+                    .font(.caption2.weight(.semibold)).foregroundStyle(colStato)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(colStato.opacity(0.16), in: Capsule())
             }
@@ -279,58 +291,47 @@ struct TrainingHubView: View {
                 Text(s.sottotitolo.t).font(.subheadline).foregroundStyle(Color.secondarioLife)
             }
 
+            // ProfileChart di OpenAthlete direttamente nella card!
+            if !s.profilo.isNull {
+                ProfileChartView(profilo: s.profilo, altezza: 56)
+            }
+
             HStack(spacing: 12) {
                 if s.km.d > 0 { Label("\(String(format: "%.1f", s.km.d).replacingOccurrences(of: ".", with: ",")) km", systemImage: "figure.run") }
                 if s.minuti.int ?? 0 > 0 { Label("\(s.minuti.int ?? 0) min", systemImage: "clock") }
-                if !s.ora.t.isEmpty { Label(s.ora.t, systemImage: "bell") }
+                if !s.profilo.isNull, let tss = s.profilo.tssStimato.int, tss > 0 { Label("TSS ~\(tss)", systemImage: "bolt") }
             }
-            .font(.caption)
-            .foregroundStyle(Color.secondarioLife)
+            .font(.caption).foregroundStyle(Color.secondarioLife)
 
-            // 1 tocco: INIZIA!
             PulsantePieno(testo: fatta ? "Ripeti seduta" : "Inizia seduta", colore: fatta ? verde : accento, icona: "play.fill") {
                 avviaSeduta(s, minima: false)
             }
 
             HStack(spacing: 8) {
-                // 1 tocco: Versione minima (anti tutto-o-niente!)
                 if !fatta {
-                    Button {
-                        tocco()
-                        avviaSeduta(s, minima: true)
-                    } label: {
+                    Button { tocco(); avviaSeduta(s, minima: true) } label: {
                         Label("Minima (\(s.versioneMinima.minuti.int ?? 20)')", systemImage: "bolt.shield")
-                            .font(.footnote.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .font(.footnote.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 38)
                             .foregroundStyle(Color.primary)
                             .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
+                    }.buttonStyle(.plain)
                 }
-
-                // 1 tocco: Invia a Garmin Instinct 2 Solar
                 if eCorsa {
-                    Button {
-                        inviaAGarmin(s)
-                    } label: {
+                    Button { inviaAGarmin(s) } label: {
                         Label(invioGarminId == s.id.t ? "Invio…" : s.garminInviatoIl.vero ? "Su Garmin ✓" : "Invia a Garmin", systemImage: "applewatch.radiowaves.left.and.right")
-                            .font(.footnote.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 38)
-                            .foregroundStyle(Color(hex: "#0A84FF"))
-                            .background(Color(hex: "#0A84FF").opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(invioGarminId == s.id.t)
+                            .font(.footnote.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 38)
+                            .foregroundStyle(blu)
+                            .background(blu.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    }.buttonStyle(.plain).disabled(invioGarminId == s.id.t)
                 }
             }
         }
     }
 
-    // MARK: - Tab 2: PIANO (stile OpenAthlete / TrainingPeaks)
+    // MARK: - Tab 2: PIANO (OpenAthlete / TrainingPeaks)
 
     @ViewBuilder
     private func vistaPiano(_ q: J) -> some View {
-        // Navigatore settimane
         HStack {
             Button { tocco(); offsetSettimana -= 1 } label: { Image(systemName: "chevron.left").frame(width: 34, height: 34).background(Color.cartaLife, in: Circle()) }
             Spacer()
@@ -341,46 +342,46 @@ struct TrainingHubView: View {
             }
             Spacer()
             Button { tocco(); offsetSettimana += 1 } label: { Image(systemName: "chevron.right").frame(width: 34, height: 34).background(Color.cartaLife, in: Circle()) }
-        }
-        .buttonStyle(.plain)
+        }.buttonStyle(.plain)
 
         barraAderenza(q)
 
-        // Avviso rampa +10% & Sposta piano (se saltato/malattia)
         if q.aderenza.avvisoRamp.vero {
             Carta(padding: 12) {
-                Label("Attenzione progressione: +\(Int(((q.aderenza.kmPrevisti.d / max(1, q.aderenza.kmPrima.d)) - 1) * 100))% km rispetto alla settimana scorsa (tetto consigliato +10%).", systemImage: "exclamationmark.triangle.fill")
+                Label("Progressione alta: +\(Int(((q.aderenza.kmPrevisti.d / max(1, q.aderenza.kmPrima.d)) - 1) * 100))% km vs settimana scorsa (tetto +10%).", systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(arancio)
             }
         }
 
-        // Giorni Lun → Dom
+        // Giorni Lun → Dom con ProfileChart e menu completo OpenAthlete
         ForEach(q.settimana.giorni.list, id: \.data) { g in
             let dataISO = g.data.t
             let nomeG = Tempo.settimanaLunga[Tempo.giornoSettimana(dataISO)].capitalized
             Sezione("\(nomeG) \(Tempo.parti(dataISO).2)", coda: {
-                if g.oggi.vero { Text("OGGI").fontWeight(.bold).foregroundStyle(accento) }
+                HStack(spacing: 8) {
+                    if g.oggi.vero { Text("OGGI").fontWeight(.bold).foregroundStyle(accento) }
+                    Button { builderAperto = BuilderAperto(s: nil, data: dataISO) } label: {
+                        Image(systemName: "plus.circle.fill").foregroundStyle(accento)
+                    }
+                }
             }) {
-                if g.sedute.list.isEmpty && g.corse.list.isEmpty && g.gym.list.isEmpty {
+                if g.sedute.list.isEmpty {
                     Carta(padding: 12) {
                         Text("Riposo o mobilità libera").font(.caption).foregroundStyle(Color.terziarioLife)
                     }
                 } else {
                     VStack(spacing: 8) {
-                        ForEach(g.sedute.list, id: \.id) { s in
-                            rigaSedutaPiano(s)
-                        }
+                        ForEach(g.sedute.list, id: \.id) { s in rigaSedutaPiano(s) }
                     }
                 }
             }
         }
 
-        // Strumenti piano: importa da Claude / sposta piano se fermo
         HStack(spacing: 10) {
             PulsantePieno(testo: "Importa da Claude", colore: accento, icona: "sparkles") { mostraImportCoach = true }
-            PulsantePieno(testo: "Sposta piano +1g", colore: Color(uiColor: .systemGray), icona: "calendar.badge.clock") {
+            PulsantePieno(testo: "Sposta +1g", colore: Color(uiColor: .systemGray), icona: "calendar.badge.clock") {
                 let n = tra("coach.spostaPiano", .str(Tempo.oggi()), .n(1)).int ?? 0
-                avviso(n > 0 ? "Spostate \(n) sedute di 1 giorno." : "Nessuna seduta aperta da spostare.")
+                avviso(n > 0 ? "Spostate \(n) sedute di 1 giorno." : "Nessuna seduta aperta.")
             }
         }
     }
@@ -434,6 +435,7 @@ struct TrainingHubView: View {
                     Button { avviaSeduta(s, minima: false) } label: { Label("Avvia seduta", systemImage: "play.fill") }
                     Button { avviaSeduta(s, minima: true) } label: { Label("Avvia versione minima", systemImage: "bolt.shield") }
                     if eCorsa {
+                        Button { builderAperto = BuilderAperto(s: s, data: s.data.t) } label: { Label("Modifica nel Session Builder", systemImage: "slider.horizontal.below.rectangle") }
                         Button { inviaAGarmin(s) } label: { Label("Invia a Garmin (Intervals.icu)", systemImage: "applewatch.radiowaves.left.and.right") }
                         Button { esportaFIT(s) } label: { Label("Esporta file .FIT", systemImage: "square.and.arrow.up") }
                     }
@@ -445,10 +447,13 @@ struct TrainingHubView: View {
                     Image(systemName: "ellipsis.circle.fill").font(.title3).foregroundStyle(Color.secondarioLife)
                 }
             }
+            if !s.profilo.isNull {
+                ProfileChartView(profilo: s.profilo, altezza: 36)
+            }
         }
     }
 
-    // MARK: - Tab 3: PALESTRA (stile OpenGym / Hevy)
+    // MARK: - Tab 3: PALESTRA (OpenGym completo!)
 
     @ViewBuilder
     private func vistaPalestra(_ q: J) -> some View {
@@ -467,42 +472,78 @@ struct TrainingHubView: View {
             }
         }
 
-        // Avvio rapido palestra
-        Sezione("Avvia seduta") {
-            let gymOggi = q.seduteOggi.list.first { $0.tipo.t == "palestra" || $0.tipo.t == "mista" }
+        // Mappa Recupero Muscolare (OpenGym recovery.js)
+        CartaRecuperoMuscoli(recupero: q.recupero.list)
+
+        // Routine OpenGym (crea, modifica, avvia!)
+        Sezione("Le tue routine", coda: {
+            Button { routineAperta = RoutineAperta(r: nil) } label: { Label("Nuova", systemImage: "plus") }.foregroundStyle(accento)
+        }) {
             VStack(spacing: 10) {
-                if let g = gymOggi {
-                    PulsantePieno(testo: "Inizia: \(g.titolo.t)", colore: accento, icona: "dumbbell.fill") {
-                        playerPalestra = PalestraAperta(s: g, titolo: g.titolo.t, minima: false)
-                    }
-                }
-                HStack(spacing: 10) {
-                    PulsantePieno(testo: "Gambe & Core", colore: Color(hex: "#0A84FF"), icona: "figure.strengthtraining.traditional") {
-                        let template: J = [
-                            "titolo": "Gambe & Core",
-                            "esercizi": [
-                                ["nome": "Leg Press", "serieTarget": 4, "ripTarget": "8", "recuperoSec": 120],
-                                ["nome": "Stacco Rumeno (RDL)", "serieTarget": 3, "ripTarget": "8", "recuperoSec": 120],
-                                ["nome": "Bulgarian Split Squat", "serieTarget": 3, "ripTarget": "8", "recuperoSec": 90],
-                                ["nome": "Polpacci seduto (Soleo)", "serieTarget": 4, "ripTarget": "12", "recuperoSec": 60],
-                                ["nome": "Dead Bug", "serieTarget": 3, "ripTarget": "12", "recuperoSec": 45],
-                            ],
-                        ]
-                        playerPalestra = PalestraAperta(s: template, titolo: "Gambe & Core", minima: false)
-                    }
-                    PulsantePieno(testo: "Seduta libera", colore: Color(uiColor: .systemGray), icona: "plus") {
-                        playerPalestra = PalestraAperta(s: nil, titolo: "Palestra libera", minima: false)
+                ForEach(q.routines.list, id: \.id) { r in
+                    Carta(padding: 14) {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(r.nome.t).font(.headline)
+                                Text(r.esercizi.list.map(\.nome.t).prefix(4).joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(2)
+                            }
+                            Spacer()
+                            Button { routineAperta = RoutineAperta(r: r) } label: {
+                                Image(systemName: "pencil.circle.fill").font(.title3).foregroundStyle(Color.secondarioLife)
+                            }.buttonStyle(.plain)
+                        }
+                        HStack(spacing: 8) {
+                            PulsantePieno(testo: "Inizia routine", colore: accento, icona: "play.fill") {
+                                playerPalestra = PalestraAperta(s: r, titolo: r.nome.t, minima: false)
+                            }
+                            Button {
+                                playerPalestra = PalestraAperta(s: r, titolo: r.nome.t, minima: true)
+                            } label: {
+                                Text("Minima")
+                                    .font(.footnote.weight(.semibold))
+                                    .padding(.horizontal, 14).frame(height: 44)
+                                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }.buttonStyle(.plain)
+                        }
                     }
                 }
             }
         }
 
-        // Storico sedute palestra (OpenGym)
+        // Accesso rapido Libreria 478 esercizi + Strumenti (Dischi / 1RM / Risc.) + Seduta libera
+        HStack(spacing: 10) {
+            Button { tocco(); mostraLibreria = true } label: {
+                Carta(padding: 12) {
+                    Image(systemName: "books.vertical.fill").font(.title3).foregroundStyle(blu)
+                    Text("Libreria").font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
+                    Text("478 esercizi IT").font(.caption2).foregroundStyle(Color.secondarioLife)
+                }
+            }.buttonStyle(.plain)
+
+            Button { tocco(); mostraStrumenti = true } label: {
+                Carta(padding: 12) {
+                    Image(systemName: "wrench.and.screwdriver.fill").font(.title3).foregroundStyle(giallo)
+                    Text("Strumenti").font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
+                    Text("Dischi · 1RM · Risc.").font(.caption2).foregroundStyle(Color.secondarioLife)
+                }
+            }.buttonStyle(.plain)
+
+            Button { tocco(); playerPalestra = PalestraAperta(s: nil, titolo: "Palestra libera", minima: false) } label: {
+                Carta(padding: 12) {
+                    Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(accento)
+                    Text("Libera").font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
+                    Text("Seduta vuota").font(.caption2).foregroundStyle(Color.secondarioLife)
+                }
+            }.buttonStyle(.plain)
+        }
+
+        // Storico palestra con volume totale storico
         let logs = q.palestraLog.list
-        Sezione("Storico palestra", coda: { Text("\(logs.count) sedute") }) {
+        Sezione("Storico palestra", coda: { Text("\(q.volumeTotaleStorico.int ?? 0) kg totali") }) {
             if logs.isEmpty {
                 Carta {
-                    Text("Nessuna seduta registrata qui ancora. Avvia la prima qui sopra: carichi, recuperi e record personali restano salvati offline e sincronizzati.").font(.footnote).foregroundStyle(Color.secondarioLife)
+                    Text("Nessuna seduta registrata ancora. Avvia una routine qui sopra: carichi precedenti, dischi, recupero automatico e PR si salvano offline.").font(.footnote).foregroundStyle(Color.secondarioLife)
                 }
             } else {
                 Carta(padding: 8) {
@@ -528,7 +569,7 @@ struct TrainingHubView: View {
         }
     }
 
-    // MARK: - Tab 4: ANDAMENTO (OpenAthlete Analytics + Ritmi Tapis + Corse)
+    // MARK: - Tab 4: ANDAMENTO (OpenAthlete Analytics + PMC + Primati + Ritmi Precor)
 
     @ViewBuilder
     private func vistaAndamento(_ q: J) -> some View {
@@ -550,16 +591,66 @@ struct TrainingHubView: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(scarto <= 0 ? "Sei già sotto obiettivo!" : "Mancano \(tra("coach.mmss", .num(scarto)).t) al sotto-20")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(scarto <= 0 ? verde : Color.primary)
-                    Text("Passo obiettivo: 4:00/km · Tapis 15,0 km/h").font(.caption).foregroundStyle(Color.secondarioLife)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(scarto <= 0 ? verde : Color.primary)
+                    Text("Passo target: 4:00/km · Tapis 15,0 km/h").font(.caption).foregroundStyle(Color.secondarioLife)
                     Button("Registra test 3000m / 5000m →") { mostraTest = true }
                         .font(.caption.weight(.semibold)).foregroundStyle(accento).buttonStyle(.plain)
                 }
             }
         }
 
-        // Tabella Ritmi + Velocità Tapis Precor (km/h)
+        // Performance Management Chart (PMC di OpenAthlete: CTL / ATL / TSB)
+        let p = q.pmc
+        let serie = p.serie.list
+        Sezione("Carico & Forma (PMC)", coda: { Text(p.zonaForma.t).foregroundStyle(Color(hex: p.coloreForma.str ?? "#30D158")) }) {
+            Carta {
+                HStack(spacing: 10) {
+                    Dato(etichetta: "Fitness CTL", valore: String(format: "%.1f", p.ctl.d), colore: blu)
+                    Dato(etichetta: "Fatica ATL", valore: String(format: "%.1f", p.atl.d), colore: arancio)
+                    Dato(etichetta: "Forma TSB", valore: String(format: "%+.1f", p.tsb.d), colore: Color(hex: p.coloreForma.str ?? "#30D158"))
+                }
+                if serie.count >= 5 {
+                    Chart {
+                        ForEach(Array(serie.enumerated()), id: \.offset) { idx, pt in
+                            LineMark(x: .value("Giorno", idx), y: .value("Valore", pt.ctl.d), series: .value("Serie", "CTL"))
+                                .foregroundStyle(blu)
+                            LineMark(x: .value("Giorno", idx), y: .value("Valore", pt.atl.d), series: .value("Serie", "ATL"))
+                                .foregroundStyle(arancio)
+                                .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                        }
+                    }
+                    .chartXAxis(.hidden)
+                    .frame(height: 150)
+                    HStack(spacing: 12) {
+                        Label("Fitness (42g)", systemImage: "circle.fill").font(.caption2).foregroundStyle(blu)
+                        Label("Fatica (7g)", systemImage: "circle.fill").font(.caption2).foregroundStyle(arancio)
+                        Spacer()
+                        Text("Ramp \(String(format: "%+.1f", p.rampRate.d))/sett").font(.caption2).foregroundStyle(Color.secondarioLife)
+                    }
+                }
+            }
+        }
+
+        // Primati Corsa (Records View di OpenAthlete)
+        let pr = q.primati
+        Sezione("Primati & stime distanze") {
+            Carta(padding: 12) {
+                HStack(spacing: 8) {
+                    cellaPrimato("1 km", tra("coach.mmss", pr.stima1k).t)
+                    cellaPrimato("3 km", tra("coach.mmss", pr.stima3k).t)
+                    cellaPrimato("5 km", tra("coach.mmss", pr.stima5k).t)
+                    cellaPrimato("10 km", tra("coach.mmss", pr.stima10k).t)
+                }
+                Divider()
+                HStack {
+                    Dato(etichetta: "Corsa più lunga", valore: pr.corsaPiuLungaKm.d > 0 ? "\(String(format: "%.1f", pr.corsaPiuLungaKm.d).replacingOccurrences(of: ".", with: ",")) km" : "—")
+                    Dato(etichetta: "Km registrati", valore: "\(String(format: "%.0f", pr.totaleKm.d)) km")
+                    Dato(etichetta: "Corse", valore: "\(pr.totaleCorse.int ?? 0)")
+                }
+            }
+        }
+
+        // Tabella Ritmi + Velocità Tapis Precor
         Sezione("Ritmi e Tapis Precor", coda: { Text("da test / stima 5K") }) {
             Carta(padding: 10) {
                 ForEach(Array(q.ritmi.list.enumerated()), id: \.element.id) { idx, r in
@@ -572,38 +663,22 @@ struct TrainingHubView: View {
                         Spacer()
                         VStack(alignment: .trailing, spacing: 1) {
                             Text("\(String(format: "%.1f", r.kmh.d).replacingOccurrences(of: ".", with: ",")) km/h")
-                                .font(.subheadline.weight(.bold)).monospacedDigit().foregroundStyle(accento)
+                                .font(.subheadline.weight(.bold)).monospacedDigit().foregroundStyle(Color(hex: r.colore.str ?? "#FF453A"))
                             Text("\(r.passo.t) · \(r.zonaFC.t)").font(.caption2).monospacedDigit().foregroundStyle(Color.secondarioLife)
                         }
-                    }
-                    .padding(.vertical, 4)
+                    }.padding(.vertical, 4)
                 }
             }
         }
 
-        // Peso e Vita (da Check-in)
-        let cks = q.checkins.list.filter { !$0.pesoKg.isNull || !$0.vitaCm.isNull }
-        if !cks.isEmpty {
-            Sezione("Peso e vita", coda: { Button("Check-in") { mostraCheckin = true }.foregroundStyle(accento) }) {
-                Carta {
-                    HStack(spacing: 16) {
-                        Dato(etichetta: "Peso attuale", valore: cks.first?.pesoKg.num.map { "\(String(format: "%.1f", $0).replacingOccurrences(of: ".", with: ",")) kg" } ?? "—")
-                        Dato(etichetta: "Vita", valore: cks.first?.vitaCm.num.map { "\(String(format: "%.1f", $0).replacingOccurrences(of: ".", with: ",")) cm" } ?? "—")
-                        Dato(etichetta: "Sonno", valore: cks.first?.sonno.int.map { "\($0)/5" } ?? "—")
-                    }
-                }
-            }
-        }
-
-        // Corse recenti da Garmin / Training
+        // Ultime corse con accesso completo a SchedaCorsa (giri, zone FC, cadenza, potenza)
         let corse = tra("dati.corseVive").list.reversed().prefix(12)
         Sezione("Ultime corse", coda: {
             Button(syncCorseInCorso ? "Sync…" : "Sync Garmin") { sincronizzaGarminRapido() }
-                .foregroundStyle(Color(hex: "#0A84FF"))
-                .disabled(syncCorseInCorso)
+                .foregroundStyle(blu).disabled(syncCorseInCorso)
         }) {
             if corse.isEmpty {
-                Carta { Text("Nessuna corsa ancora. Collega Garmin (Intervals.icu) o importa un CSV.").font(.footnote).foregroundStyle(Color.secondarioLife) }
+                Carta { Text("Nessuna corsa ancora. Collega Garmin Personal API o Intervals.icu.").font(.footnote).foregroundStyle(Color.secondarioLife) }
             } else {
                 Carta(padding: 8) {
                     ForEach(Array(corse.enumerated()), id: \.element.id) { idx, c in
@@ -617,15 +692,21 @@ struct TrainingHubView: View {
                                 }
                                 Spacer()
                                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Color.terziarioLife)
-                            }
-                            .padding(6)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                            }.padding(6).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
                     }
                 }
             }
         }
+    }
+
+    private func cellaPrimato(_ eti: String, _ val: String) -> some View {
+        VStack(spacing: 2) {
+            Text(eti).font(.caption2).foregroundStyle(Color.secondarioLife)
+            Text(val).font(.subheadline.weight(.bold)).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 8)
+        .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     @ViewBuilder
@@ -662,9 +743,7 @@ struct TrainingHubView: View {
             await MainActor.run {
                 invioGarminId = nil
                 avviso(esito.messaggio, errore: !esito.ok)
-                if !esito.ok && esito.messaggio.contains("Configura") {
-                    mostraGarmin = true
-                }
+                if !esito.ok && esito.messaggio.contains("Configura") { mostraGarmin = true }
             }
         }
     }
@@ -685,9 +764,7 @@ struct TrainingHubView: View {
             await MainActor.run {
                 syncCorseInCorso = false
                 avviso(esito.messaggio, errore: !esito.ok)
-                if !esito.ok && esito.messaggio.contains("Configura") {
-                    mostraGarmin = true
-                }
+                if !esito.ok && esito.messaggio.contains("Configura") { mostraGarmin = true }
             }
         }
     }

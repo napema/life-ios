@@ -168,6 +168,20 @@ struct PlayerPalestra: View {
                 }
                 Spacer()
                 Menu {
+                    Button {
+                        let maxKg = ex.wrappedValue.serie.compactMap { Double($0.kg.replacingOccurrences(of: ",", with: ".")) }.max() ?? 0
+                        let risc = tra("coach.generaRiscaldamento", .num(maxKg), .num(20)).list
+                        if risc.isEmpty {
+                            avviso("Inserisci prima un peso di lavoro ≥ 25 kg.")
+                        } else {
+                            let nuove = risc.map { s in
+                                SerieAttiva(tipo: "risc", kg: String(format: "%.1f", s.kg.d).replacingOccurrences(of: ".0", with: ""), rip: "\(s.rip.int ?? 6)")
+                            }
+                            ex.wrappedValue.serie.insert(contentsOf: nuove, at: 0)
+                            salvaBozza()
+                            avviso("Aggiunte \(nuove.count) serie di riscaldamento (OpenGym).")
+                        }
+                    } label: { Label("Genera rampa riscaldamento", systemImage: "flame") }
                     Button("Recupero 60s") { ex.wrappedValue.recuperoSec = 60; salvaBozza() }
                     Button("Recupero 90s") { ex.wrappedValue.recuperoSec = 90; salvaBozza() }
                     Button("Recupero 120s") { ex.wrappedValue.recuperoSec = 120; salvaBozza() }
@@ -179,6 +193,14 @@ struct PlayerPalestra: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle").foregroundStyle(Color.secondarioLife)
+                }
+            }
+
+            if let pesoTop = ex.wrappedValue.serie.compactMap({ Double($0.kg.replacingOccurrences(of: ",", with: ".")) }).max(), pesoTop > 20 {
+                let dischi = tra("coach.calcolaDischi", .num(pesoTop), .num(20))
+                if !dischi.perLato.list.isEmpty {
+                    Text("Bilanciere 20 kg: \(dischi.testo.t)")
+                        .font(.caption2).foregroundStyle(Color(hex: "#0A84FF"))
                 }
             }
 
@@ -490,15 +512,10 @@ struct SelettoreEsercizio: View {
     @State private var soloSicuri = true
     @State private var gruppo = "Tutti"
 
-    private let gruppi = ["Tutti", "Gambe", "Polpacci", "Core", "Spinta", "Tirata", "Braccia"]
+    private let gruppi = ["Tutti", "Gambe", "Polpacci", "Core", "Schiena", "Petto", "Spalle", "Braccia", "Cardio", "Full Body"]
 
     var body: some View {
-        let catalogo = tra("coach.catalogoEsercizi", ["soloSicuri": .bool(soloSicuri)]).list
-        let q = cerca.trimmingCharacters(in: .whitespaces).lowercased()
-        let filtrati = catalogo.filter { e in
-            (gruppo == "Tutti" || e.gruppo.t == gruppo) &&
-            (q.isEmpty || e.nome.t.lowercased().contains(q) || e.gruppo.t.lowercased().contains(q))
-        }
+        let filtrati = tra("coach.catalogoEsercizi", ["soloSicuri": .bool(soloSicuri), "gruppo": .str(gruppo), "cerca": .str(cerca)]).list
         NavigationStack {
             List {
                 Section {
@@ -512,8 +529,8 @@ struct SelettoreEsercizio: View {
                     }
                     .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
                 }
-                Section("Esercizi (\(filtrati.count))") {
-                    ForEach(filtrati, id: \.id) { e in
+                Section("Catalogo OpenGym (\(filtrati.count) esercizi)") {
+                    ForEach(filtrati.prefix(100), id: \.id) { e in
                         Button {
                             tocco()
                             onScegli(e.nome.t, e.recuperoSec.int ?? 90)
