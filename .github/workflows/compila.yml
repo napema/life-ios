@@ -64,7 +64,10 @@ jobs:
         run: |
           rm -rf Payload && mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Life.app Payload/
-          # Life.ipa: una sola per tutto. Salute la attiva iLoader modificato (iloader-salute.exe) nel profilo di Apple
+          # Life.ipa: una sola, col permesso di Salute dentro (come la «con salute» provata il 1/12);
+          # lo attiva poi iLoader modificato (iloader-salute.exe) nel profilo di Apple
+          codesign --force --sign - Payload/Life.app/PlugIns/*.appex || true
+          codesign --force --sign - --entitlements Life/Life.entitlements Payload/Life.app
           zip -qry Life.ipa Payload
           rm -rf Payload/Life.app/PlugIns
           zip -qry Life-senza-widget.ipa Payload
