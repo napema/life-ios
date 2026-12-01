@@ -453,7 +453,7 @@ struct Home: View {
     private func righeModuli(tra: J, mob: J, rnk: J) -> [RigaModulo] {
         var r: [RigaModulo] = []
         if !tra.isNull, let m = Modulo.di("allenamenti") { r.append(RigaModulo(modulo: m, valore: tra.valore.t, sotto: tra.dettaglio.t, colore: nil)) }
-        if !mob.isNull, let m = Modulo.di("mobilita") { r.append(RigaModulo(modulo: m, valore: mob.valore.t, sotto: mob.dettaglio.t, colore: mob.fatto.vero ? .successoLife : nil)) }
+        // (la mobilità è dentro Training: niente riga sua)
         if let m = Modulo.di("rank") {
             if let o = rnk.ontrack.list.first {
                 r.append(RigaModulo(modulo: m, valore: o.titolo.t, sotto: [o.quando.t, o.riga.t].filter { !$0.isEmpty }.joined(separator: " · "), colore: Color(hex: o.colore.t)))

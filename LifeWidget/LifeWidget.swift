@@ -6,6 +6,7 @@ import WidgetKit
 struct LifeWidgets: WidgetBundle {
     var body: some Widget {
         WidgetOggi()
+        LiveAllenamento()
         WidgetTodo()
         WidgetPromemoria()
         WidgetEventi()

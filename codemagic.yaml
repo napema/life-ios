@@ -44,12 +44,20 @@ workflows:
         script: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Life.app Payload/
+          # La riserva senza permessi (com'era prima), se chi firma rifiuta quello di Salute
+          zip -qry Life-senza-salute.ipa Payload
+          # Il permesso di Salute (HealthKit) dentro l'app: una firma «ad hoc» lo porta con sé, chi
+          # firma poi (iLoader) lo legge da lì
+          codesign --force --sign - Payload/Life.app/PlugIns/*.appex || true
+          codesign --force --sign - --entitlements Life/Life.entitlements Payload/Life.app
+          codesign -d --entitlements - Payload/Life.app | head -20
           zip -qry Life.ipa Payload
           # La riserva, se chi firma non accetta l'estensione dei widget
           rm -rf Payload/Life.app/PlugIns
           zip -qry Life-senza-widget.ipa Payload
-          ls -lh Life.ipa Life-senza-widget.ipa
+          ls -lh Life.ipa Life-senza-widget.ipa Life-senza-salute.ipa
     artifacts:
       - Life.ipa
       - Life-senza-widget.ipa
+      - Life-senza-salute.ipa
       - build.log

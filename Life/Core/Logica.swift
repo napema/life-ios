@@ -98,6 +98,11 @@ final class Logica: ObservableObject {
     private var timer: [Int: Timer] = [:]
     private let serratura = NSRecursiveLock()
     private var ricordati: [ChiaveLettura: J] = [:]
+    /// Le letture di prima dell'ultimo cambio: si mostrano subito mentre si rifanno in sottofondo
+    /// (prima lo schermo si fermava a ricalcolare tutto sul thread principale → scatti e lag).
+    private var vecchi: [ChiaveLettura: J] = [:]
+    /// Quante letture del thread principale aspettano il JavaScript: il riscaldamento si fa da parte.
+    private var inAttesa = 0
     private var giroRicordi = 0
     private var ultimoGiorno = ""
     private var ultimoRicalcolo = Date.distantPast
@@ -237,12 +242,21 @@ final class Logica: ObservableObject {
         contatoreLetture &+= 1
         ultimeLetture[chiave] = contatoreLetture
         let noto = ricordati[chiave]
+        let vecchio = Thread.isMainThread && !percorso.hasPrefix("ui.") ? vecchi[chiave] : nil
         let giro = giroRicordi
+        let principale = Thread.isMainThread
+        if noto == nil, vecchio == nil, principale { inAttesa += 1 }
         serratura.unlock()
         if let noto { return noto }
+        if let vecchio {
+            riscaldaPresto(0.03)
+            return vecchio
+        }
         let r = esegui(percorso, argomenti)
         serratura.lock()
+        if principale { inAttesa -= 1 }
         if giro == giroRicordi { ricordati[chiave] = r }
+        vecchi[chiave] = nil
         serratura.unlock()
         return r
     }
@@ -284,10 +298,11 @@ final class Logica: ObservableObject {
     /// Un dato è cambiato: ciò che era stato letto non vale più.
     func dimentica() {
         serratura.lock()
+        for (k, v) in ricordati { vecchi[k] = v }
         ricordati.removeAll(keepingCapacity: true)
         giroRicordi &+= 1
         serratura.unlock()
-        riscaldaPresto(1.2)
+        riscaldaPresto(0.08)
     }
 
     /// Dopo una scrittura dell'archivio: i moduli leggono anche da lì.
@@ -309,23 +324,64 @@ final class Logica: ObservableObject {
     func riscalda(tutte: Bool = false) {
         serratura.lock()
         let giro = giroRicordi
-        let daFare = ultimeLetture.sorted { $0.value > $1.value }.lazy.map(\.key).filter { !$0.percorso.hasPrefix("ui.") && (tutte || self.ricordati[$0] == nil) }.prefix(300).map { $0 }
+        // Prima quelle che lo schermo sta mostrando vecchie, poi le altre usate di recente
+        let recenti = ultimeLetture.sorted { $0.value > $1.value }.lazy.map(\.key).filter { !$0.percorso.hasPrefix("ui.") && (tutte || self.ricordati[$0] == nil) }.prefix(300).map { $0 }
+        let mostrate = Set(vecchi.keys)
+        let daFare = recenti.filter { mostrate.contains($0) } + recenti.filter { !mostrate.contains($0) }
+        let cerano = !mostrate.isEmpty
         serratura.unlock()
-        guard !daFare.isEmpty else { return }
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        guard !daFare.isEmpty else {
+            if cerano { lasciaVecchi(giro) }
+            return
+        }
+        guard !riscaldoOra else { return }
+        riscaldoOra = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var rifatte = 0
             for chiave in daFare {
                 guard let self else { return }
+                // il thread principale ha la precedenza: aspetta che abbia finito
+                var attese = 0
+                while attese < 200 {
+                    self.serratura.lock()
+                    let libero = self.inAttesa == 0
+                    self.serratura.unlock()
+                    if libero { break }
+                    usleep(3000)
+                    attese += 1
+                }
                 self.serratura.lock()
                 let valido = self.giroRicordi == giro
                 self.serratura.unlock()
-                guard valido else { return }
+                guard valido else {
+                    DispatchQueue.main.async { self.riscaldoOra = false; self.riscaldaPresto(0.02) }
+                    return
+                }
                 let r = self.esegui(chiave.percorso, chiave.argomenti)
                 self.serratura.lock()
-                if self.giroRicordi == giro { self.ricordati[chiave] = r }
+                if self.giroRicordi == giro {
+                    self.ricordati[chiave] = r
+                    if self.vecchi.removeValue(forKey: chiave) != nil { rifatte += 1 }
+                }
                 self.serratura.unlock()
+                // appena sono pronte quelle dello schermo, si ridisegna (una volta)
+                if rifatte > 0, mostrate.count == rifatte { DispatchQueue.main.async { self.versione &+= 1 } }
             }
-            if tutte { DispatchQueue.main.async { self?.versione &+= 1 } }
+            DispatchQueue.main.async {
+                self?.riscaldoOra = false
+                self?.lasciaVecchi(giro)
+                if tutte || (rifatte > 0 && rifatte != mostrate.count) { self?.versione &+= 1 }
+            }
         }
+    }
+
+    private var riscaldoOra = false
+
+    /// Finito un giro: quel che resta vecchio non si mostra più (si ricalcola se serve).
+    private func lasciaVecchi(_ giro: Int) {
+        serratura.lock()
+        if giroRicordi == giro { vecchi.removeAll() }
+        serratura.unlock()
     }
 
     /// All'avvio: le letture della volta scorsa e, se è lo stesso giorno, anche i loro risultati.

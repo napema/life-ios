@@ -17,6 +17,7 @@ struct PalestraAperta: Identifiable {
     let s: J?
     let titolo: String
     let minima: Bool
+    var riprendi = false
 }
 
 struct BuilderAperto: Identifiable {
@@ -133,7 +134,7 @@ struct TrainingHubView: View {
             PlayerCorsa(seduta: p.s, minima: p.minima) { tipo in playerMobilita = IdTesto(id: tipo) }
         }
         .fullScreenCover(item: $playerPalestra) { p in
-            PlayerPalestra(seduta: p.s, titoloIniziale: p.titolo, minima: p.minima) { tipo in playerMobilita = IdTesto(id: tipo) }
+            PlayerPalestra(seduta: p.s, titoloIniziale: p.titolo, minima: p.minima, riprendi: p.riprendi) { tipo in playerMobilita = IdTesto(id: tipo) }
         }
         .fullScreenCover(item: $playerMobilita) { m in PlayerMobilita(tipo: m.id) }
         .sheet(item: $builder) { b in FoglioSessionBuilder(seduta: b.s, dataIniziale: b.data) }
@@ -147,7 +148,7 @@ struct TrainingHubView: View {
             case "checkin": FoglioCheckin()
             case "garmin": FoglioGarminSync()
             case "test": FoglioTestCorsa()
-            case "libreria": VistaLibreriaEsercizi()
+            case "libreria": ElencoEsercizi()
             case "strumenti": FoglioStrumentiPalestra()
             default:
                 NavigationStack {
@@ -205,6 +206,7 @@ struct TrainingHubView: View {
     @ViewBuilder
     private func vistaOggi(_ q: J) -> some View {
         let sedute = q.seduteOggi.list
+        if let b = BozzaStore.carica(), !b.esercizi.isEmpty { cartaRipresa(b) }
         if tra("coach.seduteVive").list.isEmpty {
             senzaPiano
         } else if sedute.isEmpty {
@@ -224,6 +226,30 @@ struct TrainingHubView: View {
         if domenica || ultimo.isEmpty || Tempo.giorniTra(ultimo, Tempo.oggi()) > 7 {
             riga(icona: "heart.text.square.fill", colore: .rosaLife, titolo: "Check-in della settimana", sotto: "Sonno, fatica, dolore, peso e vita: un minuto, il coach lo legge") { foglio = "checkin" }
         }
+    }
+
+    /// L'allenamento lasciato a metà (in pausa, o l'app si era chiusa): si riprende da dove eri.
+    private func cartaRipresa(_ b: BozzaPalestra) -> some View {
+        let fatte = b.esercizi.reduce(0) { $0 + $1.serie.filter(\.fatta).count }
+        let totali = b.esercizi.reduce(0) { $0 + $1.serie.count }
+        return HStack(spacing: 12) {
+            Image(systemName: "pause.circle.fill").font(.system(size: 34)).foregroundStyle(Disciplina.palestra)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Allenamento in pausa").font(.caption.weight(.semibold)).foregroundStyle(Disciplina.palestra)
+                Text(b.titolo).font(.headline).lineLimit(1)
+                Text("\(fatte) di \(totali) serie fatte").font(.caption).foregroundStyle(Color.secondarioLife)
+            }
+            Spacer(minLength: 6)
+            Button("Riprendi") {
+                tocco()
+                let s: J? = b.sedutaId.map { ["id": .str($0), "tipo": "palestra", "mobilita": ["tipo": .opz(b.mobilita)]] }
+                playerPalestra = PalestraAperta(s: s, titolo: b.titolo, minima: b.minima, riprendi: true)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Disciplina.palestra)
+        }
+        .padding(14)
+        .background(Disciplina.palestra.opacity(0.12), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     private var senzaPiano: some View {
@@ -579,6 +605,7 @@ struct TrainingHubView: View {
     private func vistaPalestra(_ q: J) -> some View {
         let oggi = q.seduteOggi.list.first { $0.tipo.t == "palestra" && $0.stato.t != "fatto" }
         let spalla = q.limitazioni.list.contains { $0.attiva.vero && $0.zona.t == "spalla" }
+        if let b = BozzaStore.carica(), !b.esercizi.isEmpty { cartaRipresa(b) }
 
         if let s = oggi {
             schedaSeduta(s)

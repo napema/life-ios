@@ -337,9 +337,11 @@ struct PlayerCorsa: View {
         if inCorso {
             timer?.invalidate()
             inCorso = false
+            aggiornaLive()
         } else {
             inCorso = true
             annunciaCorrente()
+            aggiornaLive()
             timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
                 secondiTotaliTrascorsi += 1
                 if secondiRimasti > 1 {
@@ -367,6 +369,24 @@ struct PlayerCorsa: View {
         indice = nuovo
         secondiRimasti = durataPasso(passi[indice])
         if inCorso { annunciaCorrente() }
+        aggiornaLive()
+    }
+
+    /// La Live Activity: il blocco di adesso, il ritmo e quanto manca alla fine del blocco.
+    private func aggiornaLive() {
+        guard let p = passoCorrente else { return }
+        var dettaglio = "Blocco \(indice + 1) di \(passi.count)"
+        if modoTapis, let kmh = p.kmh.num { dettaglio += " · \(fmtKmh(kmh)) km/h" } else if let ps = p.passoSec.num { dettaglio += " · \(fmtPasso(ps))" }
+        let stato = AttivitaAllenamento.ContentState(
+            titolo: p.nome.t,
+            dettaglio: dettaglio,
+            inizio: Date().addingTimeInterval(-Double(secondiTotaliTrascorsi)),
+            fermoSu: inCorso ? nil : Double(secondiTotaliTrascorsi),
+            recuperoFine: inCorso ? Date().addingTimeInterval(Double(secondiRimasti)) : nil,
+            fatte: indice,
+            totali: passi.count
+        )
+        LiveAttivita.s.avvia(nome: seduta.titolo.t, tipo: "corsa", stato: stato)
     }
 
     private func annunciaCorrente() {
@@ -403,5 +423,6 @@ struct PlayerCorsa: View {
         timer = nil
         inCorso = false
         VoceCoach.s.ferma()
+        LiveAttivita.s.termina()
     }
 }

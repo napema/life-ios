@@ -1,14 +1,17 @@
-import SwiftUI
 import AudioToolbox
+import HealthKit
+import SwiftUI
+import UserNotifications
 
-// PlayerPalestra.swift — Tracker palestra stile OpenGym / Hevy:
-// - Carichi precedenti precompilati per ogni esercizio
-// - Tipi di serie (Normale, Risc, Drop, Cedimento)
-// - Timer recupero automatico Liquid Glass (-15s / +15s / Salta)
-// - Rilevamento PR in tempo reale (Peso / 1RM)
-// - Crash-safe offline (salva in UserDefaults a ogni tocco)
-// - Filtro esercizi sicuro per limitazioni attive (es. spalla destra)
-// - Mobilità 10 min attaccata subito alla chiusura della seduta!
+// Il player della palestra, come Hevy / openGym:
+// - carichi della volta scorsa già scritti, tipi di serie (W, D, F), record in diretta
+// - recupero che parte da solo quando spunti una serie (suona anche col telefono bloccato)
+// - animazione di ogni esercizio
+// - pausa; se chiudi l'app riprendi da dove eri (si salva a ogni tocco)
+// - Live Activity sulla schermata di blocco e nella Dynamic Island
+// - alla fine l'allenamento va in Salute (durata e calorie), poi 10' di mobilità
+//
+// Il tempo che scorre si disegna da solo (TimelineView): la schermata non si ridisegna ogni secondo.
 
 struct SerieAttiva: Identifiable, Codable {
     var id = UUID().uuidString
@@ -26,6 +29,8 @@ struct EsercizioAttivo: Identifiable, Codable {
     var recuperoSec: Int = 90
     var note: String = ""
     var serie: [SerieAttiva]
+    /// Il codice dell'esercizio nel catalogo (per l'animazione)
+    var idMedia: String? = nil
 }
 
 struct BozzaPalestra: Codable {
@@ -34,6 +39,9 @@ struct BozzaPalestra: Codable {
     var minima: Bool
     var inizioMs: Double
     var esercizi: [EsercizioAttivo]
+    var pausaTotaleMs: Double? = nil
+    var pausaDaMs: Double? = nil
+    var mobilita: String? = nil
 }
 
 enum BozzaStore {
@@ -51,240 +59,274 @@ enum BozzaStore {
     }
 }
 
+private let adessoMs = { Date().timeIntervalSince1970 * 1000 }
+
 struct PlayerPalestra: View {
     let seduta: J?
     let titoloIniziale: String
     let minima: Bool
+    var riprendi: Bool = false
     var onApriMobilita: ((String) -> Void)? = nil
 
     @Environment(\.dismiss) private var chiudi
     @State private var esercizi: [EsercizioAttivo] = []
-    @State private var inizioMs: Double = Date().timeIntervalSince1970 * 1000
-    @State private var trascorsiSec = 0
-    @State private var recuperoRimasti = 0
+    @State private var titolo = ""
+    @State private var inizioMs: Double = adessoMs()
+    @State private var pausaTotaleMs: Double = 0
+    @State private var pausaDaMs: Double?
+    @State private var recuperoFine: Date?
     @State private var recuperoTotale = 90
+    @State private var avvisoRecupero: DispatchWorkItem?
     @State private var mostraCatalogo = false
-    @State private var riepilogoFine: J? = nil
-    @State private var ticker: Timer?
+    @State private var animazione: VoceEsercizio?
+    @State private var riepilogo: J?
+    @State private var chiedoUscita = false
+    @State private var record: [String: J] = [:]
+    @State private var pronto = false
 
-    private let accento = Color(hex: "#FF453A")
+    private let viola = Disciplina.palestra
+
+    private var secondiAttivi: Double {
+        let fermo = pausaDaMs.map { adessoMs() - $0 } ?? 0
+        return max(0, (adessoMs() - inizioMs - pausaTotaleMs - fermo) / 1000)
+    }
 
     var body: some View {
         NavigationStack {
             ZStack(alignment: .bottom) {
-                if let fine = riepilogoFine {
-                    vistaFine(fine)
+                if let r = riepilogo {
+                    vistaFine(r)
                 } else {
                     ScrollView {
-                        VStack(spacing: 16) {
-                            // Riepilogo live in cima
-                            HStack(spacing: 12) {
-                                pillolaStat("Durata", fmtDurata(trascorsiSec))
-                                pillolaStat("Serie", "\(serieFatte)/\(serieTotali)")
-                                pillolaStat("Volume", "\(volumeTotale) kg")
-                            }
-                            .padding(.horizontal, 16)
-
-                            ForEach($esercizi) { $ex in
-                                schedaEsercizio($ex)
-                            }
-
-                            PulsantePieno(testo: "Aggiungi esercizio", colore: Color(hex: "#0A84FF"), icona: "plus") {
-                                mostraCatalogo = true
-                            }
-                            .padding(.horizontal, 16)
-
-                            Color.clear.frame(height: recuperoRimasti > 0 ? 110 : 40)
+                        LazyVStack(spacing: 14) {
+                            intestazione
+                            ForEach($esercizi) { $ex in schedaEsercizio($ex) }
+                            PulsantePieno(testo: "Aggiungi esercizio", colore: viola, icona: "plus") { mostraCatalogo = true }
+                                .padding(.horizontal, 16)
+                            Color.clear.frame(height: recuperoFine == nil ? 30 : 110)
                         }
                         .padding(.top, 8)
                     }
+                    .scrollDismissesKeyboard(.interactively)
                     .background(Color.sfondoLife)
 
-                    // Timer recupero fluttuante in stile Liquid Glass
-                    if recuperoRimasti > 0 {
-                        barraRecupero
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    if let fine = recuperoFine {
+                        barraRecupero(fine).transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
             }
-            .navigationTitle(minima ? "\(titoloIniziale) (Minima)" : titoloIniziale)
+            .animation(.snappy, value: recuperoFine)
+            .navigationTitle(minima ? "\(titolo) · minima" : titolo)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if riepilogoFine == nil {
+                if riepilogo == nil {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Chiudi") {
-                            salvaBozza()
-                            chiudi()
+                        Button { chiedoUscita = true } label: { Image(systemName: "chevron.down") }
+                            .accessibilityLabel("Esci")
+                    }
+                    ToolbarItem(placement: .principal) {
+                        Button { alternaPausa() } label: {
+                            Label(pausaDaMs == nil ? "Pausa" : "Riprendi", systemImage: pausaDaMs == nil ? "pause.fill" : "play.fill")
+                                .font(.subheadline.weight(.semibold))
                         }
+                        .buttonStyle(.bordered)
+                        .tint(pausaDaMs == nil ? .secondary : viola)
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Termina") {
-                            terminaSeduta()
-                        }
-                        .fontWeight(.semibold)
-                        .foregroundStyle(Color.successoLife)
+                        Button("Fine") { termina() }.fontWeight(.semibold).tint(.successoLife)
                     }
                 }
+            }
+            .confirmationDialog("Esci dall'allenamento", isPresented: $chiedoUscita, titleVisibility: .visible) {
+                Button("Metti in pausa ed esci") {
+                    if pausaDaMs == nil { alternaPausa() }
+                    salvaBozza()
+                    chiudi()
+                }
+                Button("Scarta l'allenamento", role: .destructive) {
+                    BozzaStore.salva(nil)
+                    annullaRecupero()
+                    LiveAttivita.s.termina()
+                    chiudi()
+                }
+                Button("Continua", role: .cancel) {}
+            } message: {
+                Text("In pausa lo ritrovi in Training, pronto da riprendere.")
             }
             .sheet(isPresented: $mostraCatalogo) {
-                SelettoreEsercizio { nome, rec in
-                    aggiungiEsercizio(nome: nome, serieTarget: 3, ripTarget: "10", recuperoSec: rec, note: "")
-                }
+                ElencoEsercizi { v in aggiungiEsercizio(nome: v.nome, idMedia: v.id, serieTarget: 3, ripTarget: "10", recuperoSec: v.gruppo == "Gambe" || v.gruppo == "Schiena" ? 120 : 90, note: "") }
             }
+            .sheet(item: $animazione) { v in SchedaEsercizio(voce: v) }
             .onAppear {
+                guard !pronto else { return }
+                pronto = true
                 UIApplication.shared.isIdleTimerDisabled = true
                 inizializza()
-                avviaTicker()
+                aggiornaLive()
+                if Salute.daChiedere { Task { await Salute.chiediPermesso() } }
+                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
             }
-            .onDisappear {
-                UIApplication.shared.isIdleTimerDisabled = false
-                ticker?.invalidate()
-            }
+            .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         }
+        .interactiveDismissDisabled()
     }
 
-    private func pillolaStat(_ eti: String, _ val: String) -> some View {
-        VStack(spacing: 2) {
-            Text(eti).font(.caption2).foregroundStyle(Color.secondarioLife)
-            Text(val).font(.subheadline.weight(.semibold)).monospacedDigit()
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
+    // MARK: In cima: tempo, serie, volume
 
-    private func schedaEsercizio(_ ex: Binding<EsercizioAttivo>) -> some View {
-        let rec = tra("coach.recordEsercizio", .str(ex.wrappedValue.nome))
-        return Carta(padding: 14) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(ex.wrappedValue.nome).font(.headline)
-                    HStack(spacing: 8) {
-                        Text("Rec \(ex.wrappedValue.recuperoSec)s").font(.caption).foregroundStyle(Color.secondarioLife)
-                        if let maxKg = rec.maxKg.num, maxKg > 0 {
-                            Text("PR \(String(format: "%.1f", maxKg).replacingOccurrences(of: ".0", with: "")) kg").font(.caption.weight(.semibold)).foregroundStyle(Color(hex: "#FFD60A"))
-                        }
-                    }
-                }
-                Spacer()
-                Menu {
-                    Button {
-                        let maxKg = ex.wrappedValue.serie.compactMap { Double($0.kg.replacingOccurrences(of: ",", with: ".")) }.max() ?? 0
-                        let risc = tra("coach.generaRiscaldamento", .num(maxKg), .num(20)).list
-                        if risc.isEmpty {
-                            avviso("Inserisci prima un peso di lavoro ≥ 25 kg.")
-                        } else {
-                            let nuove = risc.map { s in
-                                SerieAttiva(tipo: "risc", kg: String(format: "%.1f", s.kg.d).replacingOccurrences(of: ".0", with: ""), rip: "\(s.rip.int ?? 6)")
-                            }
-                            ex.wrappedValue.serie.insert(contentsOf: nuove, at: 0)
-                            salvaBozza()
-                            avviso("Aggiunte \(nuove.count) serie di riscaldamento (OpenGym).")
-                        }
-                    } label: { Label("Genera rampa riscaldamento", systemImage: "flame") }
-                    Button("Recupero 60s") { ex.wrappedValue.recuperoSec = 60; salvaBozza() }
-                    Button("Recupero 90s") { ex.wrappedValue.recuperoSec = 90; salvaBozza() }
-                    Button("Recupero 120s") { ex.wrappedValue.recuperoSec = 120; salvaBozza() }
-                    Button("Recupero 180s") { ex.wrappedValue.recuperoSec = 180; salvaBozza() }
-                    Divider()
-                    Button("Rimuovi esercizio", role: .destructive) {
-                        esercizi.removeAll { $0.id == ex.wrappedValue.id }
-                        salvaBozza()
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle").foregroundStyle(Color.secondarioLife)
-                }
+    private var intestazione: some View {
+        HStack(spacing: 10) {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                cella("Durata", durata(secondiAttivi), colore: pausaDaMs == nil ? .primary : .secondarioLife)
             }
-
-            if let pesoTop = ex.wrappedValue.serie.compactMap({ Double($0.kg.replacingOccurrences(of: ",", with: ".")) }).max(), pesoTop > 20 {
-                let dischi = tra("coach.calcolaDischi", .num(pesoTop), .num(20))
-                if !dischi.perLato.list.isEmpty {
-                    Text("Bilanciere 20 kg: \(dischi.testo.t)")
-                        .font(.caption2).foregroundStyle(Color(hex: "#0A84FF"))
-                }
-            }
-
-            if !ex.wrappedValue.note.isEmpty {
-                Text(ex.wrappedValue.note).font(.caption).foregroundStyle(Color.secondarioLife)
-            }
-
-            // Intestazione colonne
-            HStack(spacing: 8) {
-                Text("SERIE").frame(width: 34)
-                Text("PREC.").frame(maxWidth: .infinity, alignment: .leading)
-                Text("KG").frame(width: 64)
-                Text("RIP").frame(width: 54)
-                Text("").frame(width: 34)
-            }
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(Color.terziarioLife)
-
-            ForEach(ex.serie.indices, id: \.self) { i in
-                rigaSerie(ex: ex, idx: i)
-            }
-
-            Button {
-                tocco()
-                let ultima = ex.wrappedValue.serie.last
-                ex.wrappedValue.serie.append(SerieAttiva(kg: ultima?.kg ?? "", rip: ultima?.rip ?? ""))
-                salvaBozza()
-            } label: {
-                Label("Aggiungi serie", systemImage: "plus")
-                    .font(.footnote.weight(.medium))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            }
-            .buttonStyle(.plain)
+            cella("Serie", "\(serieFatte)/\(serieTotali)")
+            cella("Volume", "\(volumeTotale) kg")
         }
         .padding(.horizontal, 16)
     }
 
-    private func rigaSerie(ex: Binding<EsercizioAttivo>, idx: Int) -> some View {
-        let s = ex.serie[idx]
+    private func cella(_ eti: String, _ val: String, colore: Color = .primary) -> some View {
+        VStack(spacing: 2) {
+            Text(eti).font(.caption2).foregroundStyle(Color.secondarioLife)
+            Text(val).font(.headline).monospacedDigit().foregroundStyle(colore).contentTransition(.numericText())
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    // MARK: Un esercizio
+
+    private func schedaEsercizio(_ ex: Binding<EsercizioAttivo>) -> some View {
+        let e = ex.wrappedValue
+        let rec = record[e.nome] ?? .null
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 12) {
+                Button {
+                    if let id = e.idMedia, let v = IndiceEsercizi.s.voce(id) { animazione = v }
+                } label: {
+                    AnteprimaEsercizio(id: e.idMedia, lato: 52)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Vedi come si fa")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(e.nome).font(.headline).foregroundStyle(viola)
+                    HStack(spacing: 8) {
+                        Label("\(e.recuperoSec)s", systemImage: "timer").font(.caption).foregroundStyle(Color.secondarioLife)
+                        if let maxKg = rec.maxKg.num, maxKg > 0 {
+                            Label("\(formatoKg(maxKg)) kg", systemImage: "trophy.fill").font(.caption.weight(.semibold)).foregroundStyle(Color(hex: "#FFD60A"))
+                        }
+                    }
+                }
+                Spacer(minLength: 4)
+                Menu {
+                    Menu("Recupero") {
+                        ForEach([45, 60, 90, 120, 150, 180, 240], id: \.self) { s in
+                            Button("\(s) secondi") { ex.wrappedValue.recuperoSec = s; salvaBozza() }
+                        }
+                    }
+                    Button {
+                        let maxKg = e.serie.compactMap { Double($0.kg.replacingOccurrences(of: ",", with: ".")) }.max() ?? 0
+                        let risc = tra("coach.generaRiscaldamento", .num(maxKg), .num(20)).list
+                        if risc.isEmpty {
+                            avviso("Scrivi prima un peso di lavoro di almeno 25 kg")
+                        } else {
+                            ex.wrappedValue.serie.insert(contentsOf: risc.map { SerieAttiva(tipo: "risc", kg: formatoKg($0.kg.d), rip: "\($0.rip.int ?? 6)") }, at: 0)
+                            salvaBozza()
+                        }
+                    } label: { Label("Serie di riscaldamento", systemImage: "flame") }
+                    if e.idMedia != nil {
+                        Button { if let id = e.idMedia, let v = IndiceEsercizi.s.voce(id) { animazione = v } } label: { Label("Come si fa", systemImage: "play.rectangle") }
+                    }
+                    Divider()
+                    Button("Togli l'esercizio", role: .destructive) {
+                        esercizi.removeAll { $0.id == e.id }
+                        salvaBozza()
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").font(.body.weight(.semibold)).frame(width: 36, height: 36).background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                }
+            }
+
+            if !e.note.isEmpty { Text(e.note).font(.caption).foregroundStyle(Color.secondarioLife) }
+            if let top = e.serie.compactMap({ Double($0.kg.replacingOccurrences(of: ",", with: ".")) }).max(), top > 20 {
+                let dischi = tra("coach.calcolaDischi", .num(top), .num(20))
+                if !dischi.perLato.list.isEmpty {
+                    Text("Bilanciere 20 kg + \(dischi.testo.t)").font(.caption2).foregroundStyle(Disciplina.corsa)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Text("SERIE").frame(width: 36)
+                Text("PRIMA").frame(maxWidth: .infinity, alignment: .leading)
+                Text("KG").frame(width: 66)
+                Text("RIP").frame(width: 54)
+                Image(systemName: "checkmark").frame(width: 38)
+            }
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(Color.terziarioLife)
+
+            ForEach(ex.serie) { $s in
+                if let i = e.serie.firstIndex(where: { $0.id == s.id }) {
+                    rigaSerie(ex: ex, serie: $s, indice: i)
+                }
+            }
+
+            Button {
+                tocco()
+                let ultima = e.serie.last
+                ex.wrappedValue.serie.append(SerieAttiva(kg: ultima?.kg ?? "", rip: ultima?.rip ?? ""))
+                salvaBozza()
+            } label: {
+                Label("Aggiungi serie", systemImage: "plus").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity).frame(height: 36)
+                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.horizontal, 16)
+    }
+
+    private func rigaSerie(ex: Binding<EsercizioAttivo>, serie s: Binding<SerieAttiva>, indice: Int) -> some View {
         let fatta = s.wrappedValue.fatta
         return HStack(spacing: 8) {
             Menu {
                 Button("Normale") { s.wrappedValue.tipo = "normale"; salvaBozza() }
                 Button("Riscaldamento (W)") { s.wrappedValue.tipo = "risc"; salvaBozza() }
                 Button("Drop set (D)") { s.wrappedValue.tipo = "drop"; salvaBozza() }
-                Button("Cedimento (F)") { s.wrappedValue.tipo = "cedimento"; salvaBozza() }
+                Button("A cedimento (F)") { s.wrappedValue.tipo = "cedimento"; salvaBozza() }
                 Divider()
-                Button("Elimina serie", role: .destructive) {
+                Button("Togli la serie", role: .destructive) {
                     if ex.wrappedValue.serie.count > 1 {
-                        ex.wrappedValue.serie.remove(at: idx)
+                        ex.wrappedValue.serie.removeAll { $0.id == s.wrappedValue.id }
                         salvaBozza()
                     }
                 }
             } label: {
-                Text(etichettaTipo(s.wrappedValue.tipo, idx: idx))
-                    .font(.footnote.weight(.bold)).monospacedDigit()
-                    .frame(width: 34, height: 32)
+                Text(etichetta(s.wrappedValue.tipo, indice))
+                    .font(.subheadline.weight(.bold)).monospacedDigit()
+                    .frame(width: 36, height: 34)
                     .foregroundStyle(coloreTipo(s.wrappedValue.tipo))
-                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
 
             Text(s.wrappedValue.prec.isEmpty ? "—" : s.wrappedValue.prec)
-                .font(.caption).monospacedDigit()
-                .foregroundStyle(Color.secondarioLife)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .lineLimit(1)
+                .font(.caption).monospacedDigit().foregroundStyle(Color.secondarioLife)
+                .frame(maxWidth: .infinity, alignment: .leading).lineLimit(1)
 
             TextField("0", text: s.kg)
-                .keyboardType(.decimalPad)
-                .multilineTextAlignment(.center)
+                .keyboardType(.decimalPad).multilineTextAlignment(.center)
                 .font(.subheadline.weight(.semibold)).monospacedDigit()
-                .frame(width: 64, height: 34)
-                .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .onChange(of: s.wrappedValue.kg) { _, _ in salvaBozza() }
+                .frame(width: 66, height: 34)
+                .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .onSubmit { salvaBozza() }
 
             TextField("0", text: s.rip)
-                .keyboardType(.numberPad)
-                .multilineTextAlignment(.center)
+                .keyboardType(.numberPad).multilineTextAlignment(.center)
                 .font(.subheadline.weight(.semibold)).monospacedDigit()
                 .frame(width: 54, height: 34)
-                .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .onChange(of: s.wrappedValue.rip) { _, _ in salvaBozza() }
+                .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .onSubmit { salvaBozza() }
 
             Button {
                 tocco()
@@ -292,82 +334,133 @@ struct PlayerPalestra: View {
                 if s.wrappedValue.fatta {
                     let k = Double(s.wrappedValue.kg.replacingOccurrences(of: ",", with: ".")) ?? 0
                     let r = Int(s.wrappedValue.rip) ?? 0
-                    let prCheck = tra("coach.controllaPR", .str(ex.wrappedValue.nome), .num(k), .n(r))
-                    s.wrappedValue.pr = prCheck.isPR.vero
-                    if prCheck.isPR.vero {
+                    let pr = tra("coach.controllaPR", .str(ex.wrappedValue.nome), .num(k), .n(r))
+                    s.wrappedValue.pr = pr.isPR.vero
+                    if pr.isPR.vero {
                         UINotificationFeedbackGenerator().notificationOccurred(.success)
-                        avviso("🏆 Nuovo PR su \(ex.wrappedValue.nome) (\(prCheck.motivo.t))!")
+                        avviso("Nuovo record su \(ex.wrappedValue.nome) (\(pr.motivo.t))")
                     }
-                    recuperoTotale = ex.wrappedValue.recuperoSec
-                    recuperoRimasti = ex.wrappedValue.recuperoSec
+                    if s.wrappedValue.tipo != "risc" { avviaRecupero(ex.wrappedValue.recuperoSec) }
                 } else {
                     s.wrappedValue.pr = false
                 }
                 salvaBozza()
             } label: {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(fatta ? Color.successoLife : Color(uiColor: .tertiarySystemFill))
-                        .frame(width: 34, height: 34)
-                    Image(systemName: s.wrappedValue.pr ? "trophy.fill" : "checkmark")
-                        .font(.footnote.weight(.bold))
-                        .foregroundStyle(fatta ? .white : Color.secondarioLife)
-                }
+                Image(systemName: s.wrappedValue.pr ? "trophy.fill" : "checkmark")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(fatta ? .white : Color.secondarioLife)
+                    .frame(width: 38, height: 34)
+                    .background(fatta ? Color.successoLife : Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
             .buttonStyle(.plain)
+            .sensoryFeedback(.success, trigger: fatta)
         }
         .padding(.vertical, 2)
-        .opacity(fatta ? 0.85 : 1)
+        .background(fatta ? Color.successoLife.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    private var barraRecupero: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("RECUPERO").font(.caption2.weight(.semibold)).foregroundStyle(Color.secondarioLife)
-                Text(fmtDurata(recuperoRimasti)).font(.title2.weight(.bold)).monospacedDigit().foregroundStyle(Color(hex: "#0A84FF"))
+    // MARK: Recupero
+
+    private func barraRecupero(_ fine: Date) -> some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+            let resto = max(0, fine.timeIntervalSince(ctx.date))
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().stroke(viola.opacity(0.2), lineWidth: 5)
+                    Circle().trim(from: 0, to: CGFloat(resto / Double(max(1, recuperoTotale))))
+                        .stroke(viola, style: StrokeStyle(lineWidth: 5, lineCap: .round)).rotationEffect(.degrees(-90))
+                }
+                .frame(width: 38, height: 38)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Recupero").font(.caption2.weight(.semibold)).foregroundStyle(Color.secondarioLife)
+                    Text(durata(resto)).font(.title2.weight(.bold)).monospacedDigit().foregroundStyle(viola)
+                }
+                Spacer()
+                Button("−15") { spostaRecupero(-15) }.buttonStyle(.bordered)
+                Button("+15") { spostaRecupero(15) }.buttonStyle(.bordered)
+                Button("Salta") { annullaRecupero(); aggiornaLive() }.buttonStyle(.borderedProminent).tint(viola)
             }
-            Spacer()
-            Button("-15s") { recuperoRimasti = max(0, recuperoRimasti - 15) }
-                .font(.footnote.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 7)
-                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-            Button("+15s") { recuperoRimasti += 15; recuperoTotale = max(recuperoTotale, recuperoRimasti) }
-                .font(.footnote.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 7)
-                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-            Button("Salta") { recuperoRimasti = 0 }
-                .font(.footnote.weight(.semibold)).foregroundStyle(.white)
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(accento, in: Capsule())
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 12)
     }
+
+    private func avviaRecupero(_ secondi: Int) {
+        recuperoTotale = secondi
+        programmaFineRecupero(Date().addingTimeInterval(TimeInterval(secondi)))
+    }
+
+    private func spostaRecupero(_ delta: Int) {
+        guard let fine = recuperoFine else { return }
+        let nuova = fine.addingTimeInterval(TimeInterval(delta))
+        if nuova <= Date() { annullaRecupero(); aggiornaLive(); return }
+        recuperoTotale = max(recuperoTotale, Int(nuova.timeIntervalSinceNow))
+        programmaFineRecupero(nuova)
+    }
+
+    /// Alla fine del recupero: vibrazione e suono, e una notifica se il telefono è bloccato.
+    private func programmaFineRecupero(_ fine: Date) {
+        avvisoRecupero?.cancel()
+        recuperoFine = fine
+        let w = DispatchWorkItem {
+            recuperoFine = nil
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            AudioServicesPlaySystemSound(1005)
+            aggiornaLive()
+        }
+        avvisoRecupero = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, fine.timeIntervalSinceNow), execute: w)
+        let c = UNMutableNotificationContent()
+        c.title = "Recupero finito"
+        c.body = "Prossima serie"
+        c.sound = .default
+        let centro = UNUserNotificationCenter.current()
+        centro.removePendingNotificationRequests(withIdentifiers: ["life.recupero"])
+        centro.add(UNNotificationRequest(identifier: "life.recupero", content: c, trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, fine.timeIntervalSinceNow), repeats: false)))
+        aggiornaLive()
+    }
+
+    private func annullaRecupero() {
+        avvisoRecupero?.cancel()
+        recuperoFine = nil
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["life.recupero"])
+    }
+
+    // MARK: Pausa
+
+    private func alternaPausa() {
+        tocco()
+        if let da = pausaDaMs {
+            pausaTotaleMs += adessoMs() - da
+            pausaDaMs = nil
+        } else {
+            pausaDaMs = adessoMs()
+            annullaRecupero()
+        }
+        salvaBozza()
+        aggiornaLive()
+    }
+
+    // MARK: Fine
 
     private func vistaFine(_ log: J) -> some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 18) {
             Spacer()
-            Image(systemName: "checkmark.seal.fill")
-                .font(.system(size: 72))
-                .foregroundStyle(Color.successoLife)
-            Text("Seduta salvata!")
-                .font(.largeTitle.weight(.bold))
-            Text("\(log.volumeTotaleKg.int ?? 0) kg di volume · \(fmtDurata(trascorsiSec))\(log.prCount.int ?? 0 > 0 ? " · 🏆 \(log.prCount.int ?? 0) PR" : "")")
-                .font(.headline)
-                .foregroundStyle(Color.secondarioLife)
-
+            Image(systemName: "checkmark.seal.fill").font(.system(size: 72)).foregroundStyle(Color.successoLife)
+            Text("Allenamento salvato").font(.largeTitle.weight(.bold)).multilineTextAlignment(.center)
+            Text("\(log.volumeTotaleKg.int ?? 0) kg · \(durata(log.durataSec.d))\((log.prCount.int ?? 0) > 0 ? " · \(log.prCount.int ?? 0) record" : "")")
+                .font(.headline).foregroundStyle(Color.secondarioLife)
             VStack(spacing: 12) {
-                PulsantePieno(testo: "Avvia 10 min Mobilità post-seduta", colore: Color(hex: "#30B0C7"), icona: "figure.flexibility") {
-                    let tipoMob = seduta?.mobilita.tipo.str ?? "loaded"
+                PulsantePieno(testo: "Ora 10' di mobilità", colore: Disciplina.mobilita, icona: "figure.flexibility") {
+                    let tipo = seduta?.mobilita.tipo.str ?? "loaded"
                     chiudi()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        onApriMobilita?(tipoMob)
-                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onApriMobilita?(tipo) }
                 }
-                PulsantePieno(testo: "Fine", colore: Color.successoLife, icona: "checkmark") {
-                    chiudi()
-                }
+                Button("Fine") { chiudi() }.font(.headline).frame(maxWidth: .infinity).frame(height: 48)
             }
             .padding(.horizontal, 24)
             Spacer()
@@ -376,111 +469,16 @@ struct PlayerPalestra: View {
         .background(Color.sfondoLife)
     }
 
-    // MARK: Logica
-
-    private var serieTotali: Int { esercizi.reduce(0) { $0 + $1.serie.count } }
-    private var serieFatte: Int { esercizi.reduce(0) { $0 + $1.serie.filter(\.fatta).count } }
-    private var volumeTotale: Int {
-        var tot = 0.0
-        for ex in esercizi {
-            for x in ex.serie where x.fatta {
-                let k = Double(x.kg.replacingOccurrences(of: ",", with: ".")) ?? 0
-                let r = Double(x.rip) ?? 0
-                tot += k * r
-            }
-        }
-        return Int(tot.rounded())
-    }
-
-    private func etichettaTipo(_ t: String, idx: Int) -> String {
-        switch t {
-        case "risc": return "W"
-        case "drop": return "D"
-        case "cedimento": return "F"
-        default: return "\(idx + 1)"
-        }
-    }
-
-    private func coloreTipo(_ t: String) -> Color {
-        switch t {
-        case "risc": return Color(hex: "#FFD60A")
-        case "drop": return Color(hex: "#BF5AF2")
-        case "cedimento": return Color(hex: "#FF453A")
-        default: return Color.primary
-        }
-    }
-
-    private func fmtDurata(_ s: Int) -> String {
-        let m = s / 60
-        let r = s % 60
-        return String(format: "%d:%02d", m, r)
-    }
-
-    private func inizializza() {
-        // Ripristina bozza se l'app si era chiusa a metà seduta!
-        if let bozza = BozzaStore.carica(), bozza.sedutaId == seduta?.id.str, !bozza.esercizi.isEmpty {
-            esercizi = bozza.esercizi
-            inizioMs = bozza.inizioMs
-            trascorsiSec = max(0, Int((Date().timeIntervalSince1970 * 1000 - inizioMs) / 1000))
-            return
-        }
-        let lista = seduta?.esercizi.list ?? []
-        let presi = minima ? Array(lista.prefix(2)) : lista
-        if !presi.isEmpty {
-            for e in presi {
-                aggiungiEsercizio(
-                    nome: e.nome.t,
-                    serieTarget: minima ? min(3, e.serieTarget.int ?? 3) : (e.serieTarget.int ?? 3),
-                    ripTarget: e.ripTarget.str ?? "10",
-                    recuperoSec: e.recuperoSec.int ?? 90,
-                    note: e.note.t
-                )
-            }
-        }
-    }
-
-    private func aggiungiEsercizio(nome: String, serieTarget: Int, ripTarget: String, recuperoSec: Int, note: String) {
-        let prec = tra("coach.precedenteEsercizio", .str(nome))
-        let precSerie = prec.serie.list
-        let ripBase = ripTarget.components(separatedBy: CharacterSet.decimalDigits.inverted).first ?? "10"
-        let n = max(1, serieTarget)
-        var serie: [SerieAttiva] = []
-        for i in 0..<n {
-            let p: J? = i < precSerie.count ? precSerie[i] : nil
-            let kgStr = p?.kg.num.map { $0 > 0 ? String(format: "%.1f", $0).replacingOccurrences(of: ".0", with: "") : "" } ?? ""
-            let ripStr = p?.rip.int.map { $0 > 0 ? "\($0)" : ripBase } ?? ripBase
-            let precTesto = p != nil ? "\(kgStr.isEmpty ? "0" : kgStr)×\(p?.rip.int ?? 0)" : ""
-            serie.append(SerieAttiva(kg: kgStr, rip: ripStr, prec: precTesto))
-        }
-        esercizi.append(EsercizioAttivo(nome: nome, recuperoSec: recuperoSec, note: note, serie: serie))
-        salvaBozza()
-    }
-
-    private func salvaBozza() {
-        BozzaStore.salva(BozzaPalestra(sedutaId: seduta?.id.str, titolo: titoloIniziale, minima: minima, inizioMs: inizioMs, esercizi: esercizi))
-    }
-
-    private func avviaTicker() {
-        ticker?.invalidate()
-        ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-            trascorsiSec += 1
-            if recuperoRimasti > 0 {
-                recuperoRimasti -= 1
-                if recuperoRimasti == 0 {
-                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
-                    AudioServicesPlaySystemSound(1005)
-                }
-            }
-        }
-    }
-
-    private func terminaSeduta() {
-        ticker?.invalidate()
+    private func termina() {
+        annullaRecupero()
+        if let da = pausaDaMs { pausaTotaleMs += adessoMs() - da; pausaDaMs = nil }
+        let attivi = secondiAttivi
+        let inizio = Date(timeIntervalSince1970: inizioMs / 1000)
         let payload: J = [
             "sedutaId": seduta?.id ?? .null,
             "data": .str(Tempo.oggi()),
-            "durataSec": .n(trascorsiSec),
-            "titolo": .str(titoloIniziale),
+            "durataSec": .n(Int(attivi)),
+            "titolo": .str(titolo),
             "minima": .bool(minima),
             "esercizi": .arr(esercizi.map { ex in
                 [
@@ -499,68 +497,151 @@ struct PlayerPalestra: View {
         ]
         let salvato = tra("coach.salvaPalestraLog", payload)
         BozzaStore.salva(nil)
+        LiveAttivita.s.termina()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        riepilogoFine = salvato
+        // In Salute, come faceva Hevy (Bevel lo legge da lì)
+        let nome = titolo
+        let volume = Double(volumeTotale)
+        let peso = tra("coach.checkinsVivi").list.first { !$0.pesoKg.isNull }?.pesoKg.num
+        Task {
+            if Salute.daChiedere { await Salute.chiediPermesso() }
+            let ok = await Salute.salvaAllenamento(tipo: .traditionalStrengthTraining, inizio: inizio, fine: Date(), secondiAttivi: attivi, nome: "Life · \(nome)", pesoRiserva: peso, volumeKg: volume)
+            if ok { avviso("Salvato anche in Salute") }
+        }
+        riepilogo = salvato
+    }
+
+    // MARK: Dati
+
+    private var serieTotali: Int { esercizi.reduce(0) { $0 + $1.serie.filter { $0.tipo != "risc" }.count } }
+    private var serieFatte: Int { esercizi.reduce(0) { $0 + $1.serie.filter { $0.fatta && $0.tipo != "risc" }.count } }
+    private var volumeTotale: Int {
+        var tot = 0.0
+        for ex in esercizi {
+            for x in ex.serie where x.fatta && x.tipo != "risc" {
+                tot += (Double(x.kg.replacingOccurrences(of: ",", with: ".")) ?? 0) * (Double(x.rip) ?? 0)
+            }
+        }
+        return Int(tot.rounded())
+    }
+
+    private func etichetta(_ t: String, _ i: Int) -> String {
+        switch t {
+        case "risc": return "W"
+        case "drop": return "D"
+        case "cedimento": return "F"
+        default: return "\(i + 1)"
+        }
+    }
+
+    private func coloreTipo(_ t: String) -> Color {
+        switch t {
+        case "risc": return Color(hex: "#FFD60A")
+        case "drop": return Color(hex: "#5E5CE6")
+        case "cedimento": return Color(hex: "#FF453A")
+        default: return Color.primary
+        }
+    }
+
+    private func durata(_ secondi: Double) -> String {
+        let s = Int(secondi)
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    private func formatoKg(_ v: Double) -> String {
+        String(format: "%.1f", v).replacingOccurrences(of: ".0", with: "").replacingOccurrences(of: ".", with: ",")
+    }
+
+    private func inizializza() {
+        titolo = titoloIniziale
+        // Ripresa: l'allenamento lasciato in pausa (o l'app chiusa a metà)
+        if let b = BozzaStore.carica(), !b.esercizi.isEmpty, riprendi || (b.sedutaId != nil && b.sedutaId == seduta?.id.str) {
+            esercizi = b.esercizi
+            titolo = b.titolo
+            inizioMs = b.inizioMs
+            pausaTotaleMs = b.pausaTotaleMs ?? 0
+            pausaDaMs = b.pausaDaMs
+            if pausaDaMs != nil { alternaPausa() } // si riparte: la pausa finisce qui
+            caricaRecord()
+            return
+        }
+        let lista = seduta?.esercizi.list ?? []
+        for e in minima ? Array(lista.prefix(2)) : lista {
+            aggiungiEsercizio(
+                nome: e.nome.t,
+                idMedia: e.idMedia.str,
+                serieTarget: minima ? min(3, e.serieTarget.int ?? 3) : (e.serieTarget.int ?? 3),
+                ripTarget: e.ripTarget.str ?? "10",
+                recuperoSec: e.recuperoSec.int ?? 90,
+                note: e.note.t
+            )
+        }
+        salvaBozza()
+    }
+
+    private func caricaRecord() {
+        for e in esercizi where record[e.nome] == nil {
+            record[e.nome] = tra("coach.recordEsercizio", .str(e.nome))
+        }
+        // le animazioni degli esercizi scritti a mano: si cerca il più simile nel catalogo
+        let senza = esercizi.enumerated().filter { $0.element.idMedia == nil }.map { ($0.offset, $0.element.nome) }
+        guard !senza.isEmpty else { return }
+        Task.detached(priority: .userInitiated) {
+            let trovati = senza.map { ($0.0, IndiceEsercizi.s.id(perNome: $0.1)) }
+            await MainActor.run {
+                for (i, id) in trovati where esercizi.indices.contains(i) { esercizi[i].idMedia = id }
+                salvaBozza()
+            }
+        }
+    }
+
+    private func aggiungiEsercizio(nome: String, idMedia: String?, serieTarget: Int, ripTarget: String, recuperoSec: Int, note: String) {
+        let prec = tra("coach.precedenteEsercizio", .str(nome)).serie.list
+        let ripBase = ripTarget.components(separatedBy: CharacterSet.decimalDigits.inverted).first { !$0.isEmpty } ?? "10"
+        let serie: [SerieAttiva] = (0..<max(1, serieTarget)).map { i in
+            let p: J? = i < prec.count ? prec[i] : nil
+            let kg = p?.kg.num.map { $0 > 0 ? formatoKg($0) : "" } ?? ""
+            let rip = p?.rip.int.map { $0 > 0 ? "\($0)" : ripBase } ?? ripBase
+            return SerieAttiva(kg: kg, rip: rip, prec: p.map { "\(kg.isEmpty ? "0" : kg) × \($0.rip.int ?? 0)" } ?? "")
+        }
+        esercizi.append(EsercizioAttivo(nome: nome, recuperoSec: recuperoSec, note: note, serie: serie, idMedia: idMedia))
+        caricaRecord()
+        salvaBozza()
+        aggiornaLive()
+    }
+
+    private func salvaBozza() {
+        BozzaStore.salva(BozzaPalestra(sedutaId: seduta?.id.str, titolo: titolo, minima: minima, inizioMs: inizioMs, esercizi: esercizi, pausaTotaleMs: pausaTotaleMs, pausaDaMs: pausaDaMs, mobilita: seduta?.mobilita.tipo.str))
+    }
+
+    /// La Live Activity: l'esercizio di adesso e la prossima serie.
+    private func aggiornaLive() {
+        let attuale = esercizi.first { $0.serie.contains { !$0.fatta } } ?? esercizi.last
+        var dettaglio = "Allenamento"
+        if let ex = attuale, let i = ex.serie.firstIndex(where: { !$0.fatta }) {
+            let s = ex.serie[i]
+            dettaglio = "Serie \(i + 1) di \(ex.serie.count)\(s.kg.isEmpty ? "" : " · \(s.kg) kg") × \(s.rip.isEmpty ? "?" : s.rip)"
+        } else if attuale != nil {
+            dettaglio = "Esercizio finito"
+        }
+        let inizioNetto = Date(timeIntervalSince1970: (inizioMs + pausaTotaleMs) / 1000)
+        let stato = AttivitaAllenamento.ContentState(
+            titolo: attuale?.nome ?? titolo,
+            dettaglio: dettaglio,
+            inizio: inizioNetto,
+            fermoSu: pausaDaMs != nil ? secondiAttivi : nil,
+            recuperoFine: recuperoFine,
+            fatte: serieFatte,
+            totali: serieTotali
+        )
+        LiveAttivita.s.avvia(nome: titolo, tipo: "palestra", stato: stato)
     }
 }
 
-/// Selettore esercizi dalla libreria OpenGym con ricerca, filtro muscoli e protezione spalla.
+/// Il vecchio selettore: ora è l'elenco completo con le animazioni.
 struct SelettoreEsercizio: View {
     let onScegli: (String, Int) -> Void
-    @Environment(\.dismiss) private var chiudi
-    @State private var cerca = ""
-    @State private var soloSicuri = true
-    @State private var gruppo = "Tutti"
-
-    private let gruppi = ["Tutti", "Gambe", "Polpacci", "Core", "Schiena", "Petto", "Spalle", "Braccia", "Cardio", "Full Body"]
-
     var body: some View {
-        let filtrati = tra("coach.catalogoEsercizi", ["soloSicuri": .bool(soloSicuri), "gruppo": .str(gruppo), "cerca": .str(cerca)]).list
-        NavigationStack {
-            List {
-                Section {
-                    Toggle("Nascondi esercizi a rischio spalla", isOn: $soloSicuri)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(gruppi, id: \.self) { g in
-                                Pillola(testo: g, attiva: gruppo == g, colore: Color(hex: "#FF453A")) { gruppo = g }
-                            }
-                        }
-                    }
-                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-                }
-                Section("Catalogo OpenGym (\(filtrati.count) esercizi)") {
-                    ForEach(filtrati.prefix(100), id: \.id) { e in
-                        Button {
-                            tocco()
-                            onScegli(e.nome.t, e.recuperoSec.int ?? 90)
-                            chiudi()
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 6) {
-                                        Text(e.nome.t).font(.subheadline.weight(.medium)).foregroundStyle(Color.primary)
-                                        if e.rischioSpalla.vero {
-                                            Text("Spalla").font(.caption2.weight(.semibold)).foregroundStyle(Color(hex: "#FF9500"))
-                                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                                .background(Color(hex: "#FF9500").opacity(0.16), in: Capsule())
-                                        }
-                                    }
-                                    Text("\(e.gruppo.t) · \(e.attrezzo.t)").font(.caption).foregroundStyle(Color.secondarioLife)
-                                }
-                                Spacer()
-                                Image(systemName: "plus.circle.fill").foregroundStyle(Color(hex: "#FF453A"))
-                            }
-                        }
-                    }
-                }
-            }
-            .searchable(text: $cerca, prompt: "Cerca esercizio o muscolo")
-            .navigationTitle("Aggiungi esercizio")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Chiudi") { chiudi() } }
-            }
-        }
+        ElencoEsercizi { v in onScegli(v.nome, v.gruppo == "Gambe" || v.gruppo == "Schiena" ? 120 : 90) }
     }
 }
