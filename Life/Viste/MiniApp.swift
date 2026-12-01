@@ -160,9 +160,10 @@ struct MiniApp: View {
         case "allenamenti":
             return [
                 SchedaApp(id: "oggi", titolo: "Oggi", icona: "flame.fill"),
-                SchedaApp(id: "piano", titolo: "Piano", icona: "calendar"),
+                SchedaApp(id: "corsa", titolo: "Corsa", icona: "figure.run"),
                 SchedaApp(id: "palestra", titolo: "Palestra", icona: "dumbbell.fill"),
-                SchedaApp(id: "andamento", titolo: "Andamento", icona: "chart.line.uptrend.xyaxis"),
+                SchedaApp(id: "mobilita", titolo: "Mobilità", icona: "figure.flexibility"),
+                SchedaApp(id: "progressi", titolo: "Progressi", icona: "chart.line.uptrend.xyaxis"),
             ]
         case "mobilita":
             return [
@@ -250,7 +251,8 @@ struct MiniApp: View {
                     if s != "altro" { BarraGestiFinanze() }
                 }
         case "abitudini": VistaAbitudini(scheda: s)
-        case "allenamenti": VistaTraining(scheda: s)
+        case "allenamenti":
+            if s == "mobilita" { VistaMobilita(scheda: "oggi") } else { VistaTraining(scheda: s) }
         case "mobilita": VistaMobilita(scheda: s)
         case "pasti": VistaPasti(scheda: s)
         case "vassoio": VistaVassoio()
