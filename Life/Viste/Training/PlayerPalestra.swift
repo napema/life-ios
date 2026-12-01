@@ -503,7 +503,12 @@ struct PlayerPalestra: View {
         Task {
             if Salute.daChiedere { await Salute.chiediPermesso() }
             let ok = await Salute.salvaAllenamento(tipo: .traditionalStrengthTraining, inizio: inizio, fine: Date(), secondiAttivi: attivi, nome: "Life · \(nome)", pesoRiserva: peso, volumeKg: volume)
-            if ok { avviso("Salvato anche in Salute") }
+            if ok {
+                avviso("Salvato anche in Salute")
+            } else if Salute.comandoAttivo {
+                // Senza HealthKit (Apple ID gratuito): ci pensa il Comando rapido «Life in Salute»
+                await MainActor.run { Salute.viaComando(nome: "Life · \(nome)", inizio: inizio, secondiAttivi: attivi, pesoKg: peso) }
+            }
         }
         riepilogo = salvato
     }

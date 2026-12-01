@@ -47,9 +47,48 @@ enum Salute {
         }
     }
 
-    /// Va chiesto una volta: iOS mostra il suo foglio dei permessi.
+    /// Va chiesto una volta: iOS mostra il suo foglio dei permessi. Con l'IPA senza HealthKit
+    /// (Apple ID gratuito) non si chiede più: la prima volta ha già risposto «manca il permesso».
     static var daChiedere: Bool {
-        disponibile && negozio.authorizationStatus(for: HKObjectType.workoutType()) == .notDetermined
+        disponibile && !senzaHealthKit && negozio.authorizationStatus(for: HKObjectType.workoutType()) == .notDetermined
+    }
+
+    /// L'app è firmata senza HealthKit: Salute si raggiunge col Comando rapido.
+    static var senzaHealthKit: Bool {
+        get { UserDefaults.standard.bool(forKey: "salute.senzaHealthKit") }
+        set { UserDefaults.standard.set(newValue, forKey: "salute.senzaHealthKit") }
+    }
+
+    // MARK: Il Comando rapido «Life in Salute»
+    //
+    // Con l'Apple ID gratuito Apple non dà certificati con HealthKit. L'azione «Registra allenamento»
+    // dei Comandi invece scrive in Salute senza permessi speciali: a fine allenamento Life apre il
+    // comando passandogli un dizionario {nome, inizio, minuti, kcal} e torna in Life.
+
+    static let nomeComando = "Life in Salute"
+    static var comandoAttivo: Bool {
+        get { UserDefaults.standard.object(forKey: "salute.comando") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "salute.comando") }
+    }
+
+    @MainActor
+    static func viaComando(nome: String, inizio: Date, secondiAttivi: Double, pesoKg: Double?) {
+        let kg = pesoKg ?? 75
+        let kcal = max(1, Int((5.0 * kg * secondiAttivi / 3600).rounded()))
+        let minuti = max(1, Int((secondiAttivi / 60).rounded()))
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "it_IT")
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        let dati: [String: Any] = ["nome": nome, "inizio": f.string(from: inizio), "minuti": minuti, "kcal": kcal]
+        guard let d = try? JSONSerialization.data(withJSONObject: dati), let testo = String(data: d, encoding: .utf8),
+              var c = URLComponents(string: "shortcuts://x-callback-url/run-shortcut") else { return }
+        c.queryItems = [
+            URLQueryItem(name: "name", value: nomeComando),
+            URLQueryItem(name: "input", value: "text"),
+            URLQueryItem(name: "text", value: testo),
+            URLQueryItem(name: "x-success", value: "life://modulo/allenamenti"),
+        ]
+        if let u = c.url { UIApplication.shared.open(u) }
     }
 
     @discardableResult
@@ -72,7 +111,8 @@ enum Salute {
         } catch {
             let msg = error.localizedDescription
             if msg.lowercased().contains("entitlement") || msg.lowercased().contains("com.apple.developer.healthkit") {
-                return (false, "Il profilo usato per firmare l'IPA (Apple ID gratuito / SideStore) non include HealthKit. Serve un certificato con HealthKit abilitato.")
+                senzaHealthKit = true
+                return (false, "Con l'Apple ID gratuito HealthKit non si può usare: gli allenamenti vanno in Salute col Comando rapido «\(nomeComando)».")
             }
             return (false, "Errore Apple Salute: \(msg)")
         }
@@ -212,6 +252,18 @@ struct SezioneAppleSalute: View {
                             .buttonStyle(.plain)
                         }
                     }
+                }
+
+                if stato != .attivo {
+                    Divider()
+                    Toggle("Usa il Comando rapido «\(Salute.nomeComando)»", isOn: Binding(get: { Salute.comandoAttivo }, set: { Salute.comandoAttivo = $0 }))
+                        .font(.subheadline)
+                    Text("Con l'Apple ID gratuito Salute si raggiunge così. Crea una volta il comando nell'app Comandi:\n1. Nuovo comando, chiamalo «\(Salute.nomeComando)».\n2. «Ottieni dizionario da» → Input comando.\n3. «Registra allenamento»: tipo Forza tradizionale; Data = valore «inizio»; Durata = valore «minuti» (minuti); Energia attiva = valore «kcal».\nA fine allenamento Life lo apre da solo e poi torna qui.")
+                        .font(.caption).foregroundStyle(Color.secondarioLife)
+                    Button("Prova il comando") {
+                        Salute.viaComando(nome: "Life · prova", inizio: Date().addingTimeInterval(-1800), secondiAttivi: 1800, pesoKg: nil)
+                    }
+                    .font(.subheadline.weight(.semibold))
                 }
 
                 if !messaggio.isEmpty {

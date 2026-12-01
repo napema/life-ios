@@ -63,7 +63,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: it.life.app
-        CODE_SIGN_ENTITLEMENTS: Life/Life.entitlements
   LifeWidget:
     type: app-extension
     platform: iOS
