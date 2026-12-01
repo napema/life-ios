@@ -407,6 +407,8 @@ final class Logica: ObservableObject {
         riscaldoOra = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var rifatte = 0
+            var cambiate = 0
+            var ridisegnato = false
             for chiave in daFare {
                 guard let self else { return }
                 // il thread principale ha la precedenza: aspetta che abbia finito
@@ -430,21 +432,51 @@ final class Logica: ObservableObject {
                 self.serratura.lock()
                 if self.giroRicordi == giro {
                     self.ricordati[chiave] = r
-                    if self.vecchi.removeValue(forKey: chiave) != nil { rifatte += 1 }
+                    if let prima = self.vecchi.removeValue(forKey: chiave) {
+                        rifatte += 1
+                        // si ridisegna solo se il valore è davvero diverso: prima ogni giro ridisegnava
+                        // tutte le schede anche a dati identici, e Training (5 schede pesanti) scattava
+                        if prima != r { cambiate += 1 }
+                    }
                 }
                 self.serratura.unlock()
-                // appena sono pronte quelle dello schermo, si ridisegna (una volta)
-                if rifatte > 0, mostrate.count == rifatte { DispatchQueue.main.async { self.versione &+= 1 } }
+                // appena sono pronte quelle dello schermo, si ridisegna (una volta, se qualcosa è cambiato)
+                if !ridisegnato, rifatte > 0, mostrate.count == rifatte, cambiate > 0 {
+                    ridisegnato = true
+                    DispatchQueue.main.async { self.ridisegna() }
+                }
             }
             DispatchQueue.main.async {
                 self?.riscaldoOra = false
                 self?.lasciaVecchi(giro)
-                if tutte || (rifatte > 0 && rifatte != mostrate.count) { self?.versione &+= 1 }
+                if tutte || (!ridisegnato && cambiate > 0) { self?.ridisegna() }
             }
         }
     }
 
     private var riscaldoOra = false
+    private var ultimoRidisegno = Date.distantPast
+    private var ridisegnoInAttesa: DispatchWorkItem?
+
+    /// Ridisegna chi osserva la logica, al massimo una volta ogni 0,4 s (i giri ravvicinati si sommano).
+    private func ridisegna() {
+        let attesa = 0.4 - Date().timeIntervalSince(ultimoRidisegno)
+        if attesa <= 0 {
+            ridisegnoInAttesa?.cancel()
+            ridisegnoInAttesa = nil
+            ultimoRidisegno = Date()
+            versione &+= 1
+            return
+        }
+        guard ridisegnoInAttesa == nil else { return }
+        let w = DispatchWorkItem { [weak self] in
+            self?.ridisegnoInAttesa = nil
+            self?.ultimoRidisegno = Date()
+            self?.versione &+= 1
+        }
+        ridisegnoInAttesa = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + attesa, execute: w)
+    }
 
     /// Finito un giro: quel che resta vecchio non si mostra più (si ricalcola se serve).
     private func lasciaVecchi(_ giro: Int) {
@@ -687,11 +719,19 @@ final class Logica: ObservableObject {
             DispatchQueue.main.async { [weak self] in self?.segnala() }
             return
         }
+        // I dati cambiati dalla logica (sincronizzazione, timer): si rifanno i calcoli in sottofondo e lo
+        // schermo si ridisegna solo se qualcosa è davvero diverso (prima: subito e sempre)
         dimentica()
         segnale?.cancel()
-        let w = DispatchWorkItem { [weak self] in self?.versione &+= 1 }
+        let w = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.serratura.lock()
+            let niente = self.vecchi.isEmpty && self.ricordati.isEmpty
+            self.serratura.unlock()
+            if niente { self.ridisegna() }
+        }
         segnale = w
-        DispatchQueue.main.async(execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: w)
     }
 
     func mostra(_ testo: String, _ tipo: String = "info") {
