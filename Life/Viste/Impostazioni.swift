@@ -14,10 +14,53 @@ struct VistaImpostazioni: View {
     @State private var coloreCalendario = "#34C759"
     @State private var esitoCalendario: String?
     @State private var iconaPer: J?
+    @State private var statoSalute: Salute.Stato = Salute.statoAttuale
 
     var body: some View {
         let _ = archivio.versione
         return Form {
+            Section {
+                HStack {
+                    Label("Apple Salute", systemImage: "heart.fill").foregroundStyle(Color(hex: "#FF2D55"))
+                    Spacer()
+                    Text(statoSalute.etichetta).foregroundStyle(statoSalute.colore)
+                }
+                if statoSalute == .attivo {
+                    Button("Sincronizza allenamenti palestra in Salute") {
+                        let q = tra("coach.quadroV2", .str(Tempo.oggi()), .n(0))
+                        Task {
+                            let res = await Salute.sincronizzaStoricoPalestra(q.palestraLog.list, pesoRiserva: q.ultimoCheckin.pesoKg.num)
+                            await MainActor.run {
+                                statoSalute = Salute.statoAttuale
+                                if let err = res.errore { avviso(err, errore: true) }
+                                else if res.salvati > 0 { avviso("Sincronizzati \(res.salvati) allenamenti in Salute.") }
+                                else { avviso("Allenamenti recenti già sincronizzati in Salute.") }
+                            }
+                        }
+                    }
+                } else {
+                    Button("Collega Apple Salute") {
+                        Task {
+                            let esito = await Salute.chiediPermessoConEsito()
+                            await MainActor.run {
+                                statoSalute = Salute.statoAttuale
+                                avviso(esito.messaggio, errore: !esito.ok)
+                            }
+                        }
+                    }
+                    if statoSalute == .negato {
+                        Button("Apri Impostazioni iOS → Salute") {
+                            if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+                        }
+                    }
+                }
+            } header: {
+                Text("Apple Salute (HealthKit)")
+            } footer: {
+                Text("Salva gli allenamenti di palestra e mobilità in Apple Salute (durata e calorie) e legge il peso corporeo.")
+            }
+            .onAppear { statoSalute = Salute.statoAttuale }
+
             Section {
                 HStack {
                     Text("Notifiche")

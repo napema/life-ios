@@ -1511,7 +1511,27 @@ struct ImpostazioniTraining: View {
             ("Z4", "soglia", "\((lim.z3.int ?? 0) + 1)–\(lim.z4.t)", "#f7902b"),
             ("Z5", "VO2max", "> \(lim.z4.t)", "#f5544d"),
         ]
-        return VStack(alignment: .leading, spacing: 16) {
+        let limFisiche = tra("coach.quadroV2", .str(Tempo.oggi()), .n(0)).limitazioni.list
+        return VStack(alignment: .leading, spacing: 18) {
+            SezioneAppleSalute()
+
+            if !limFisiche.isEmpty {
+                Sezione("Limitazioni fisiche") {
+                    Carta(padding: 14) {
+                        ForEach(limFisiche, id: \.id) { l in
+                            Toggle(isOn: Binding(get: { l.attiva.vero }, set: { _ in tra("coach.alternaLimitazione", l.id) })) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(l.nome.t).font(.subheadline.weight(.medium))
+                                    if !l.note.t.isEmpty {
+                                        Text(l.note.t).font(.caption).foregroundStyle(Color.secondarioLife)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Sezione("Zone cardiache") {
                 Carta(padding: 12) {
                     HStack {

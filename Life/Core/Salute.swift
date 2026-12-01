@@ -1,14 +1,51 @@
 import Foundation
 import HealthKit
+import SwiftUI
 
-/// Apple Salute: Life scrive gli allenamenti (come faceva Hevy), così Bevel e le altre app li vedono.
-/// Le corse no: le registra già l'orologio (Garmin → Salute) e verrebbero doppie.
+/// Apple Salute (HealthKit): Life salva gli allenamenti di palestra e mobilità (durata e calorie, come Hevy)
+/// così Bevel e Apple Fitness li vedono, e può sincronizzare anche lo storico già registrato senza duplicati.
 enum Salute {
+    enum Stato: Equatable {
+        case nonDisponibile
+        case daAutorizzare
+        case attivo
+        case negato
+        case errore(String)
+
+        var etichetta: String {
+            switch self {
+            case .nonDisponibile: return "Non disponibile"
+            case .daAutorizzare: return "Non collegata"
+            case .attivo: return "Collegata"
+            case .negato: return "Negata in iOS"
+            case .errore: return "Permesso mancante"
+            }
+        }
+
+        var colore: Color {
+            switch self {
+            case .attivo: return .successoLife
+            case .daAutorizzare: return .secondarioLife
+            default: return Color(hex: "#FF9500")
+            }
+        }
+    }
+
     static let negozio = HKHealthStore()
     static var disponibile: Bool { HKHealthStore.isHealthDataAvailable() }
 
     private static var daScrivere: Set<HKSampleType> { [HKObjectType.workoutType(), HKQuantityType(.activeEnergyBurned)] }
-    private static var daLeggere: Set<HKObjectType> { [HKQuantityType(.bodyMass), HKQuantityType(.heartRate)] }
+    private static var daLeggere: Set<HKObjectType> { [HKQuantityType(.bodyMass), HKQuantityType(.heartRate), HKObjectType.workoutType()] }
+
+    static var statoAttuale: Stato {
+        guard disponibile else { return .nonDisponibile }
+        switch negozio.authorizationStatus(for: HKObjectType.workoutType()) {
+        case .sharingAuthorized: return .attivo
+        case .sharingDenied: return .negato
+        case .notDetermined: return .daAutorizzare
+        @unknown default: return .daAutorizzare
+        }
+    }
 
     /// Va chiesto una volta: iOS mostra il suo foglio dei permessi.
     static var daChiedere: Bool {
@@ -17,12 +54,27 @@ enum Salute {
 
     @discardableResult
     static func chiediPermesso() async -> Bool {
-        guard disponibile else { return false }
+        await chiediPermessoConEsito().ok
+    }
+
+    /// Richiede i permessi HealthKit restituendo un esito chiaro (anche se il profilo di firma non include HealthKit).
+    static func chiediPermessoConEsito() async -> (ok: Bool, messaggio: String) {
+        guard disponibile else {
+            return (false, "Apple Salute non è disponibile su questo dispositivo.")
+        }
         do {
             try await negozio.requestAuthorization(toShare: daScrivere, read: daLeggere)
-            return negozio.authorizationStatus(for: HKObjectType.workoutType()) == .sharingAuthorized
+            let s = negozio.authorizationStatus(for: HKObjectType.workoutType())
+            if s == .sharingAuthorized {
+                return (true, "Apple Salute collegata! Gli allenamenti verranno salvati automaticamente.")
+            }
+            return (false, "Permesso non concesso. Aprilo da Impostazioni iOS → Salute → Accesso dati → Life.")
         } catch {
-            return false
+            let msg = error.localizedDescription
+            if msg.lowercased().contains("entitlement") || msg.lowercased().contains("com.apple.developer.healthkit") {
+                return (false, "Il profilo usato per firmare l'IPA (Apple ID gratuito / SideStore) non include HealthKit. Serve un certificato con HealthKit abilitato.")
+            }
+            return (false, "Errore Apple Salute: \(msg)")
         }
     }
 
@@ -61,6 +113,157 @@ enum Salute {
             return true
         } catch {
             return false
+        }
+    }
+
+    /// Sincronizza verso Apple Salute gli ultimi allenamenti di palestra registrati in Life (evita duplicati tramite externalUUID).
+    static func sincronizzaStoricoPalestra(_ logs: [J], pesoRiserva: Double?) async -> (salvati: Int, saltati: Int, errore: String?) {
+        if daChiedere {
+            let esito = await chiediPermessoConEsito()
+            if !esito.ok { return (0, 0, esito.messaggio) }
+        }
+        guard disponibile else { return (0, 0, "Apple Salute non disponibile.") }
+        guard negozio.authorizationStatus(for: HKObjectType.workoutType()) == .sharingAuthorized else {
+            return (0, 0, "Concedi l'accesso a Life in Impostazioni iOS → Salute → Accesso dati.")
+        }
+
+        let chiaveSincronizzati = "life.salute.sincronizzati.v1"
+        var giaFatti = Set(UserDefaults.standard.stringArray(forKey: chiaveSincronizzati) ?? [])
+        var salvati = 0
+        var saltati = 0
+
+        for log in logs.prefix(30) {
+            let id = log.id.t
+            guard !id.isEmpty else { continue }
+            if giaFatti.contains(id) {
+                saltati += 1
+                continue
+            }
+            let durataMin = max(10, log.durataMin.d > 0 ? log.durataMin.d : 45)
+            let fine: Date
+            if log.fineMs.d > 0 {
+                fine = Date(timeIntervalSince1970: log.fineMs.d / 1000)
+            } else {
+                fine = Tempo.istante(log.data.t, "18:00")
+            }
+            let inizio = fine.addingTimeInterval(-durataMin * 60)
+            let ok = await salvaAllenamento(
+                tipo: .traditionalStrengthTraining,
+                inizio: inizio,
+                fine: fine,
+                secondiAttivi: durataMin * 60,
+                nome: "Life · \(log.titolo.str ?? "Palestra")",
+                pesoRiserva: pesoRiserva,
+                volumeKg: log.volumeTotaleKg.num
+            )
+            if ok {
+                giaFatti.insert(id)
+                salvati += 1
+            }
+        }
+        UserDefaults.standard.set(Array(giaFatti), forKey: chiaveSincronizzati)
+        return (salvati, saltati, nil)
+    }
+}
+
+/// Sezione riutilizzabile di controllo Apple Salute (usata in Impostazioni generali e Impostazioni Training).
+struct SezioneAppleSalute: View {
+    @State private var stato: Salute.Stato = Salute.statoAttuale
+    @State private var messaggio = ""
+    @State private var errore = false
+    @State private var inCorso = false
+
+    var body: some View {
+        Sezione("Apple Salute") {
+            Carta(padding: 14) {
+                HStack {
+                    Label("Stato", systemImage: "heart.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color(hex: "#FF2D55"))
+                    Spacer()
+                    Text(stato.etichetta)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(stato.colore)
+                }
+
+                Text("Salva in Apple Salute gli allenamenti di palestra e mobilità (durata e calorie) e legge il peso corporeo. Le corse arrivano già da Garmin.")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondarioLife)
+
+                if stato == .attivo {
+                    PulsantePieno(testo: inCorso ? "Sincronizzo…" : "Sincronizza allenamenti ora", colore: Color(hex: "#FF2D55"), icona: "arrow.triangle.2.circlepath") {
+                        sincronizzaOra()
+                    }
+                    .disabled(inCorso)
+                } else {
+                    HStack(spacing: 8) {
+                        PulsantePieno(testo: inCorso ? "Attendo…" : "Collega Apple Salute", colore: Color(hex: "#FF2D55"), icona: "heart.text.square.fill") {
+                            collega()
+                        }
+                        .disabled(inCorso)
+                        if stato == .negato {
+                            Button("Apri iOS") {
+                                if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+                            }
+                            .font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .frame(height: 44)
+                            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                if !messaggio.isEmpty {
+                    Text(messaggio)
+                        .font(.caption)
+                        .foregroundStyle(errore ? Color.pericoloLife : Color.successoLife)
+                }
+            }
+            .onAppear { stato = Salute.statoAttuale }
+        }
+    }
+
+    private func collega() {
+        inCorso = true
+        messaggio = ""
+        Task {
+            let esito = await Salute.chiediPermessoConEsito()
+            await MainActor.run {
+                inCorso = false
+                stato = Salute.statoAttuale
+                messaggio = esito.messaggio
+                errore = !esito.ok
+                avviso(esito.messaggio, errore: !esito.ok)
+            }
+        }
+    }
+
+    private func sincronizzaOra() {
+        inCorso = true
+        messaggio = ""
+        let q = tra("coach.quadroV2", .str(Tempo.oggi()), .n(0))
+        let logs = q.palestraLog.list
+        let peso = q.ultimoCheckin.pesoKg.num
+        Task {
+            let res = await Salute.sincronizzaStoricoPalestra(logs, pesoRiserva: peso)
+            await MainActor.run {
+                inCorso = false
+                stato = Salute.statoAttuale
+                if let err = res.errore {
+                    messaggio = err
+                    errore = true
+                    avviso(err, errore: true)
+                } else if res.salvati > 0 {
+                    messaggio = "Sincronizzati \(res.salvati) allenamenti in Apple Salute."
+                    errore = false
+                    avviso(messaggio)
+                } else {
+                    messaggio = "Tutti gli allenamenti recenti sono già in Apple Salute."
+                    errore = false
+                    avviso(messaggio)
+                }
+            }
         }
     }
 }

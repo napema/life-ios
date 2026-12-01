@@ -248,11 +248,8 @@ struct PlayerPalestra: View {
             }
 
             if !e.note.isEmpty { Text(e.note).font(.caption).foregroundStyle(Color.secondarioLife) }
-            if let top = e.serie.compactMap({ Double($0.kg.replacingOccurrences(of: ",", with: ".")) }).max(), top > 20 {
-                let dischi = tra("coach.calcolaDischi", .num(top), .num(20))
-                if !dischi.perLato.list.isEmpty {
-                    Text("Bilanciere 20 kg + \(dischi.testo.t)").font(.caption2).foregroundStyle(Disciplina.corsa)
-                }
+            if let top = e.serie.compactMap({ Double($0.kg.replacingOccurrences(of: ",", with: ".")) }).max(), top > 20, let testoDischi = Self.dischiPerLato(totaleKg: top, barra: 20) {
+                Text("Bilanciere 20 kg + \(testoDischi) per lato").font(.caption2).foregroundStyle(Disciplina.corsa)
             }
 
             HStack(spacing: 8) {
@@ -635,6 +632,22 @@ struct PlayerPalestra: View {
             totali: serieTotali
         )
         LiveAttivita.s.avvia(nome: titolo, tipo: "palestra", stato: stato)
+    }
+
+    private static func dischiPerLato(totaleKg: Double, barra: Double = 20) -> String? {
+        var resto = (totaleKg - barra) / 2.0
+        guard resto >= 1.25 else { return nil }
+        let tagli: [Double] = [25, 20, 15, 10, 5, 2.5, 1.25]
+        var parti: [String] = []
+        for t in tagli {
+            let n = Int((resto + 0.001) / t)
+            if n > 0 {
+                resto -= Double(n) * t
+                let s = t.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(t))" : String(format: "%.2g", t).replacingOccurrences(of: ".", with: ",")
+                parti.append(n > 1 ? "\(n)×\(s)" : s)
+            }
+        }
+        return parti.isEmpty ? nil : parti.joined(separator: " + ") + " kg"
     }
 }
 

@@ -152,10 +152,12 @@ struct TrainingHubView: View {
             case "strumenti": FoglioStrumentiPalestra()
             default:
                 NavigationStack {
-                    ImpostazioniTraining()
-                        .navigationTitle("Impostazioni")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fine") { foglio = nil } } }
+                    Pagina {
+                        ImpostazioniTraining()
+                    }
+                    .navigationTitle("Impostazioni")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fine") { foglio = nil } } }
                 }
             }
         }

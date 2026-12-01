@@ -4,7 +4,7 @@ import SwiftUI
 // Le animazioni degli esercizi (il catalogo di openGym: 6.554 esercizi). Nell'app c'è solo l'indice
 // (codice e nomi, `Risorse/esercizi.json`); immagini e animazioni stanno nello spazio privato
 // «esercizi» di Supabase (still/<id>.webp, clip/<id>.mp4), si scaricano solo quelle che servono e
-// restano nella cache. Il repository dell'app è pubblico: i file non ci vanno.
+// restano nella cache su disco + RAM (NSCache) per scorrere a 120 Hz senza flicker.
 
 struct VoceEsercizio: Identifiable, Hashable {
     let id: String
@@ -71,7 +71,6 @@ final class IndiceEsercizi {
         let n = Self.normale(nome)
         guard !n.isEmpty else { return nil }
         if let id = perNome[n] { return id }
-        // il più simile: più parole in comune, e nome più corto a parità
         let parole = Set(n.split(separator: " ").map(String.init))
         var migliore: (String, Double, Int)?
         for v in voci {
@@ -112,10 +111,34 @@ final class IndiceEsercizi {
     }
 }
 
-/// Scarica (una volta) e tiene in cache le immagini e le animazioni.
+/// Cache RAM thread-safe delle anteprime già decodificate: accesso sincrono a costo zero nel body (niente flicker).
+final class CacheImmaginiEsercizi {
+    static let s = CacheImmaginiEsercizi()
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 400
+        c.totalCostLimit = 40 * 1024 * 1024
+        return c
+    }()
+
+    func prendi(_ id: String) -> UIImage? {
+        cache.object(forKey: id as NSString)
+    }
+
+    func salva(_ img: UIImage, per id: String) {
+        let costo = Int(img.size.width * img.size.height * img.scale * img.scale * 4)
+        cache.setObject(img, forKey: id as NSString, cost: max(1, costo))
+    }
+}
+
+/// Scarica (una volta, max 4 in parallelo) e tiene in cache su disco le immagini e le animazioni.
 actor MediaEsercizi {
     static let s = MediaEsercizi()
     private var inCorso: [String: Task<URL?, Never>] = [:]
+    private var mancanti: Set<String> = []
+    private var attivi = 0
+    private let maxAttivi = 4
+    private var coda: [CheckedContinuation<Void, Never>] = []
 
     private static let cartella: URL = {
         let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("esercizi", isDirectory: true)
@@ -127,100 +150,207 @@ actor MediaEsercizi {
         cartella.appendingPathComponent(animazione ? "\(id).mp4" : "\(id).webp")
     }
 
+    private func acquisisciSlot() async {
+        if attivi < maxAttivi {
+            attivi += 1
+            return
+        }
+        await withCheckedContinuation { cont in
+            coda.append(cont)
+        }
+    }
+
+    private func rilasciaSlot() {
+        if !coda.isEmpty {
+            let prossimo = coda.removeFirst()
+            prossimo.resume()
+        } else {
+            attivi = max(0, attivi - 1)
+        }
+    }
+
     func file(_ id: String, animazione: Bool) async -> URL? {
         let dove = Self.locale(id, animazione: animazione)
         if FileManager.default.fileExists(atPath: dove.path) { return dove }
         let chiave = "\(id)-\(animazione)"
+        if mancanti.contains(chiave) { return nil }
         if let t = inCorso[chiave] { return await t.value }
+
+        await acquisisciSlot()
+        if Task.isCancelled {
+            rilasciaSlot()
+            return nil
+        }
+
         let t = Task<URL?, Never> {
             let percorso = animazione ? "clip/\(id).mp4" : "still/\(id).webp"
-            guard let risposta = try? await Rete.s.chiedi("\(Config.supabaseUrl)/storage/v1/object/esercizi/\(percorso)", metodo: "GET"), risposta.0.count > 200 else { return nil }
+            guard let risposta = try? await Rete.s.chiedi("\(Config.supabaseUrl)/storage/v1/object/esercizi/\(percorso)", metodo: "GET"), risposta.0.count > 200 else {
+                return nil
+            }
             try? risposta.0.write(to: dove, options: .atomic)
             return dove
         }
         inCorso[chiave] = t
         let r = await t.value
         inCorso[chiave] = nil
+        if r == nil { mancanti.insert(chiave) }
+        rilasciaSlot()
         return r
+    }
+
+    /// Decodifica immagine fuori dal main thread e la mette in CacheImmaginiEsercizi.
+    nonisolated static func caricaImmagine(_ id: String) async -> UIImage? {
+        if let cached = CacheImmaginiEsercizi.s.prendi(id) { return cached }
+        let u = locale(id, animazione: false)
+        let urlPronto: URL?
+        if FileManager.default.fileExists(atPath: u.path) {
+            urlPronto = u
+        } else {
+            guard !Task.isCancelled else { return nil }
+            urlPronto = await MediaEsercizi.s.file(id, animazione: false)
+        }
+        guard let urlPronto, !Task.isCancelled else { return nil }
+        let img = await Task.detached(priority: .utility) { () -> UIImage? in
+            guard let raw = UIImage(contentsOfFile: urlPronto.path) else { return nil }
+            return raw.preparingForDisplay() ?? raw
+        }.value
+        if let img {
+            CacheImmaginiEsercizi.s.salva(img, per: id)
+        }
+        return img
     }
 }
 
-/// L'immagine dell'esercizio (quadrata, angoli tondi). Senza immagine: il simbolo del gruppo.
+/// L'immagine dell'esercizio (quadrata, angoli tondi). Senza flicker nello scroll grazie a NSCache + decodifica async.
 struct AnteprimaEsercizio: View {
     let id: String?
     var lato: CGFloat = 44
-    @State private var immagine: UIImage?
+    @State private var caricata: UIImage?
 
     var body: some View {
+        let img = id.flatMap { CacheImmaginiEsercizi.s.prendi($0) } ?? caricata
         ZStack {
             RoundedRectangle(cornerRadius: lato * 0.22, style: .continuous).fill(Color.white)
-            if let immagine {
-                Image(uiImage: immagine).resizable().scaledToFit().padding(lato * 0.06)
+            if let img {
+                Image(uiImage: img)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .padding(lato * 0.06)
             } else {
-                Image(systemName: "dumbbell.fill").font(.system(size: lato * 0.36)).foregroundStyle(Color(hex: "#BF5AF2").opacity(0.5))
+                Image(systemName: "dumbbell.fill")
+                    .font(.system(size: lato * 0.36))
+                    .foregroundStyle(Color(hex: "#BF5AF2").opacity(0.45))
             }
         }
         .frame(width: lato, height: lato)
         .clipShape(RoundedRectangle(cornerRadius: lato * 0.22, style: .continuous))
         .task(id: id) {
-            guard let id else { return }
-            let u = MediaEsercizi.locale(id, animazione: false)
-            if let i = UIImage(contentsOfFile: u.path) { immagine = i; return }
-            if let f = await MediaEsercizi.s.file(id, animazione: false), let i = UIImage(contentsOfFile: f.path) { immagine = i }
+            guard let id else {
+                caricata = nil
+                return
+            }
+            if CacheImmaginiEsercizi.s.prendi(id) != nil { return }
+            let img = await MediaEsercizi.caricaImmagine(id)
+            if !Task.isCancelled, let img {
+                caricata = img
+            }
         }
     }
 }
 
-/// L'animazione in loop, muta (come le GIF di Hevy). Finché scarica, l'immagine ferma.
+/// L'animazione in loop, muta (come le GIF di Hevy). L'immagine statica resta sotto finché il video non è pronto: zero flicker.
 struct AnimazioneEsercizio: View {
     let id: String
     @State private var url: URL?
+    @State private var videoPronto = false
 
     var body: some View {
         ZStack {
             Color.white
+            AnteprimaEsercizio(id: id, lato: 220)
             if let url {
-                LoopVideo(url: url)
+                LoopVideo(url: url, pronto: $videoPronto)
+                    .opacity(videoPronto ? 1 : 0)
+                    .animation(.easeIn(duration: 0.18), value: videoPronto)
             } else {
-                AnteprimaEsercizio(id: id, lato: 220)
-                ProgressView().offset(y: 70)
+                ProgressView()
+                    .tint(Color(hex: "#BF5AF2"))
+                    .offset(y: 78)
             }
         }
         .aspectRatio(1, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .task(id: id) { url = await MediaEsercizi.s.file(id, animazione: true) }
+        .task(id: id) {
+            videoPronto = false
+            url = nil
+            // Non interrompe la musica in sottofondo
+            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: .mixWithOthers)
+            let f = await MediaEsercizi.s.file(id, animazione: true)
+            if !Task.isCancelled { url = f }
+        }
     }
 }
 
 private struct LoopVideo: UIViewRepresentable {
     let url: URL
+    @Binding var pronto: Bool
 
     final class Vista: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var giocatore: AVQueuePlayer?
         var ciclo: AVPlayerLooper?
+        var urlCorrente: URL?
+        var osservatore: NSKeyValueObservation?
     }
 
     func makeUIView(context: Context) -> Vista {
         let v = Vista()
-        v.backgroundColor = .white
-        let p = AVQueuePlayer()
-        p.isMuted = true
-        p.preventsDisplaySleepDuringVideoPlayback = false
-        v.ciclo = AVPlayerLooper(player: p, templateItem: AVPlayerItem(url: url))
-        v.giocatore = p
-        (v.layer as? AVPlayerLayer)?.player = p
+        v.backgroundColor = .clear
         (v.layer as? AVPlayerLayer)?.videoGravity = .resizeAspect
-        p.play()
+        configura(v, url: url)
         return v
     }
 
-    func updateUIView(_ v: Vista, context: Context) {}
+    func updateUIView(_ v: Vista, context: Context) {
+        if v.urlCorrente != url {
+            configura(v, url: url)
+        }
+    }
 
-    static func dismantleUIView(_ v: Vista, coordinator: ()) {
+    private func configura(_ v: Vista, url: URL) {
+        v.osservatore?.invalidate()
         v.giocatore?.pause()
         v.ciclo = nil
         v.giocatore = nil
+        v.urlCorrente = url
+
+        let p = AVQueuePlayer()
+        p.isMuted = true
+        p.automaticallyWaitsToMinimizeStalling = false
+        p.preventsDisplaySleepDuringVideoPlayback = false
+        let item = AVPlayerItem(url: url)
+        v.ciclo = AVPlayerLooper(player: p, templateItem: item)
+        v.giocatore = p
+
+        if let layer = v.layer as? AVPlayerLayer {
+            layer.player = p
+            v.osservatore = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { l, _ in
+                if l.isReadyForDisplay {
+                    DispatchQueue.main.async { self.pronto = true }
+                }
+            }
+        }
+        p.play()
+    }
+
+    static func dismantleUIView(_ v: Vista, coordinator: ()) {
+        v.osservatore?.invalidate()
+        v.osservatore = nil
+        v.giocatore?.pause()
+        v.ciclo = nil
+        v.giocatore = nil
+        (v.layer as? AVPlayerLayer)?.player = nil
     }
 }
 
@@ -228,10 +358,10 @@ private struct LoopVideo: UIViewRepresentable {
 struct SchedaEsercizio: View {
     let voce: VoceEsercizio
     @Environment(\.dismiss) private var chiudi
+    @State private var rec: J = .null
+    @State private var istruzioni = ""
 
     var body: some View {
-        let rec = tra("coach.recordEsercizio", .str(voce.nome))
-        let istruzioni = tra("coach.catalogoEsercizi", ["cerca": .str(voce.nome)]).list.first { $0.id.t == voce.id }?.istruzioni.str ?? ""
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -264,6 +394,10 @@ struct SchedaEsercizio: View {
             .navigationTitle("Esercizio")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fine") { chiudi() } } }
+            .task(id: voce.id) {
+                rec = tra("coach.recordEsercizio", .str(voce.nome))
+                istruzioni = tra("coach.catalogoEsercizi", ["cerca": .str(voce.nome)]).list.first { $0.id.t == voce.id }?.istruzioni.str ?? ""
+            }
         }
     }
 
@@ -333,7 +467,6 @@ struct ElencoEsercizi: View {
             .toolbar { ToolbarItem(placement: scegli == nil ? .confirmationAction : .cancellationAction) { Button(scegli == nil ? "Fine" : "Chiudi") { chiudi() } } }
             .sheet(item: $aperto) { v in SchedaEsercizio(voce: v) }
             .task(id: "\(cerca)|\(gruppo ?? "")|\(soloSicuri)") {
-                // la ricerca gira fuori dal thread principale: niente scatti mentre scrivi
                 let (c, g, s) = (cerca, gruppo, soloSicuri)
                 try? await Task.sleep(for: .milliseconds(120))
                 guard !Task.isCancelled else { return }
