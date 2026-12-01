@@ -52,6 +52,14 @@ struct IdTesto: Identifiable {
 
 struct VistaTraining: View {
     init(scheda: String) { self.scheda = scheda }
+    let scheda: String
+    var body: some View {
+        TrainingHubView(scheda: scheda)
+    }
+}
+
+private struct VistaTrainingLegacy: View {
+    init(scheda: String) { self.scheda = scheda }
 
     @ObservedObject private var logica = Logica.s
     let scheda: String
