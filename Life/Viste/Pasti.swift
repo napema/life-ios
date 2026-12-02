@@ -55,6 +55,7 @@ struct VistaPasti: View {
     @State private var importa = false
     @State private var avanti = 0
     @State private var pianifica: GiorniPiano?
+    @State private var giornoAperto: String?
 
     private var iso: String { logica.chiama("ui.oggiISO").t }
 
@@ -70,8 +71,13 @@ struct VistaPasti: View {
             case "altro":
                 ImpostazioniPasti(importa: { importa = true }, pianifica: { pianifica = GiorniPiano(giorni: $0) }, restanti: giorniRestanti, prossima: giorniProssima)
             default:
-                CoachPasti(iso: iso)
-                bilancio
+                // Prima cosa mangi: il bersaglio di oggi, il menu di oggi, la settimana. Poi i consigli e il peso.
+                CoachOggi(iso: iso)
+                giornata
+                PulsantePieno(testo: "Ho mangiato qualcos'altro", colore: accentoPas, icona: "plus") { aggiungi = AggiuntaScelta(iso: iso, fascia: nil, tipo: "aggiunta") }
+                settimanaBreve
+                CoachConsigli(iso: iso)
+                CoachPeso(iso: iso)
                 if let daPianificare {
                     Button { pianifica = GiorniPiano(giorni: giorniProssima) } label: {
                         Carta {
@@ -88,7 +94,6 @@ struct VistaPasti: View {
                     }
                     .buttonStyle(.plain)
                 }
-                giornata
             }
         }
         .navigationTitle(scheda == "settimana" ? "Settimana" : scheda == "altro" ? "Altro" : "Pasti")
@@ -197,11 +202,11 @@ struct VistaPasti: View {
 
     @ViewBuilder
     private var giornata: some View {
-        let b = pas("calcolo.bersagli")
+        let b = pas("calcolo.bersagli", ["iso": .str(iso)])
         let g = pas("calcolo.giornata", .str(iso))
         let fasce = pas("dati.FASCE").list
         let extra = g.scostamenti.list.filter { $0.tipo.t == "aggiunta" }
-        Sezione("La giornata") {
+        Sezione("Cosa mangi oggi", coda: { Text("\(kcal(g.totale.kcal)) / \(kcal(b.kcal)) kcal").monospacedDigit() }) {
             Carta(padding: 12) {
                 ForEach(g.fasce.list, id: \.fascia) { f in
                     let sost = g.scostamenti.list.first { $0.fascia == f.fascia && ($0.tipo.t == "cambio" || $0.tipo.t == "salto") }
@@ -265,6 +270,75 @@ struct VistaPasti: View {
         }
     }
 
+    // MARK: La settimana in breve (scheda Oggi)
+
+    /// I sette giorni: tipo di giornata, calorie, pranzo e cena. Toccato, un giorno mostra tutto il menu.
+    @ViewBuilder
+    private var settimanaBreve: some View {
+        let giorni = Logica.s.chiama("pasti.coach.settimana", .str(iso)).list
+        let tipi = Logica.s.chiama("pasti.coach.TIPI")
+        let fasce = pas("dati.FASCE").list
+        Sezione("La settimana") {
+            Carta(padding: 12) {
+                ForEach(Array(giorni.enumerated()), id: \.offset) { i, x in
+                    let g = x.iso.t
+                    let tipo = tipi[x.tipo.t]
+                    let dentro = pas("calcolo.giornata", .str(g))
+                    let aperto = giornoAperto == g
+                    let principali = dentro.fasce.list.filter { $0.fascia.t == "pranzo" || $0.fascia.t == "cena" }
+                    if i > 0 { Divider() }
+                    Button {
+                        tocco()
+                        withAnimation(.snappy(duration: 0.25)) { giornoAperto = aperto ? nil : g }
+                    } label: {
+                        HStack(alignment: .center, spacing: 10) {
+                            VStack(spacing: 0) {
+                                Text(Tempo.settimanaLunga[Tempo.giornoSettimana(g)].prefix(3).uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(g == iso ? accentoPas : Color.secondarioLife)
+                                Text("\(Tempo.parti(g).2)").font(.title3.weight(g == iso ? .bold : .medium)).monospacedDigit().foregroundStyle(g == iso ? accentoPas : Color.primary)
+                            }
+                            .frame(width: 38)
+                            RoundedRectangle(cornerRadius: 2).fill(Color(hex: tipo.colore.str ?? "#8E8E93")).frame(width: 4, height: 34)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(x.sedute.list.isEmpty ? "Riposo" : x.sedute.list.map { $0.titolo.t }.joined(separator: " + ")).font(.footnote.weight(.semibold)).lineLimit(1)
+                                Text(principali.map { $0.nome.vero ? $0.nome.t : "da scegliere" }.joined(separator: " · ")).font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(aperto ? 3 : 1)
+                            }
+                            Spacer(minLength: 4)
+                            VStack(alignment: .trailing, spacing: 0) {
+                                Text(kcal(x.kcal)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                                Text(tipo.corto.t).font(.caption2).foregroundStyle(Color(hex: tipo.colore.str ?? "#8E8E93"))
+                            }
+                            Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(Color.terziarioLife).rotationEffect(.degrees(aperto ? 180 : 0))
+                        }
+                        .contentShape(Rectangle())
+                        .opacity(g < iso ? 0.55 : 1)
+                    }
+                    .buttonStyle(.plain)
+                    if aperto {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("C \(x.c.int ?? 0) g · P \(x.p.int ?? 0) g · G \(x.g.int ?? 0) g").font(.caption).monospacedDigit().foregroundStyle(Color.secondarioLife)
+                            ForEach(fasce, id: \.id) { f in
+                                let c = dentro.fasce.list.first { $0.fascia == f.id } ?? .null
+                                Button { fascia = FasciaScelta(iso: g, fascia: f.id.t) } label: {
+                                    HStack(spacing: 8) {
+                                        Text(emojiFascia[f.id.t] ?? "🍽")
+                                        Text(c.nome.vero ? c.nome.t : "Da scegliere").font(.subheadline).foregroundStyle(c.nome.vero ? Color.primary : Color.terziarioLife).lineLimit(1)
+                                        Spacer()
+                                        if c.contato.kcal.d > 0 { Text(kcal(c.contato.kcal)).font(.footnote).monospacedDigit().foregroundStyle(Color.secondarioLife) }
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.leading, 52)
+                        .padding(.bottom, 4)
+                        .transition(.opacity)
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: Settimana
 
     private func selettoreSettimana(_ lunedi: String) -> some View {
@@ -288,8 +362,9 @@ struct VistaPasti: View {
         ForEach(s.giorni.list, id: \.iso) { x in
             let g = x.iso.t
             let dentro = pas("calcolo.giornata", x.iso)
+            let bg = pas("calcolo.bersagli", ["iso": x.iso])
             let nome = Tempo.settimanaLunga[Tempo.giornoSettimana(g)].maiuscola
-            Sezione("\(nome) \(Tempo.parti(g).2)\(g == oggi ? " · oggi" : "")", coda: { Text("\(kcal(dentro.totale.kcal)) / \(kcal(b.kcal)) kcal").monospacedDigit() }) {
+            Sezione("\(nome) \(Tempo.parti(g).2)\(g == oggi ? " · oggi" : "")", coda: { Text("\(kcal(dentro.totale.kcal)) / \(kcal(bg.kcal)) kcal").monospacedDigit() }) {
                 Carta(padding: 12) {
                     ForEach(fasce, id: \.id) { f in
                         let c = dentro.fasce.list.first { $0.fascia == f.id } ?? .null

@@ -136,19 +136,27 @@ enum Azioni {
 
     /// Il calendario delle sedute del Training: non è una tabella, sono le sedute stesse.
     static let calendarioTraining = "training"
+    /// Le sedute stanno nel calendario Fitness di Life (o Training, Allenamenti…): suo colore, sua visibilità.
+    static var calendarioFitness: J? {
+        let vivi = calendariPropri
+        return vivi.first { $0.name.t.range(of: "fitness", options: .caseInsensitive) != nil }
+            ?? vivi.first { $0.name.t.range(of: "fitness|training|allenament|sport|palestra", options: [.regularExpression, .caseInsensitive]) != nil }
+    }
 
     /// Le sedute del Training come eventi: stessa forma degli altri più seduta_id e colore della categoria.
     static func sedute(da: String, a fine: String) -> [J] {
         guard let g1 = Tempo.dataRoma(da), let g2 = Tempo.dataRoma(fine) else { return [] }
+        let fitness = calendarioFitness
+        if fitness?.hidden.vero == true { return [] }
         return Logica.s.chiama("allenamenti.regole.eventiCalendario", .str(g1), .str(g2)).list.compactMap { s in
             let inizio = Tempo.istante(s.data.t, s.ora.str ?? "17:30")
             let fineS = inizio.addingTimeInterval(Double(s.minuti.int ?? 45) * 60)
             let si = Tempo.iso(inizio), sf = Tempo.iso(fineS)
             guard si < fine, sf > da else { return nil }
             let fatta = s.stato.t == "fatta" ? "✓ " : s.stato.t == "minima" ? "◐ " : ""
-            return ["id": s.id, "own_event_id": nil, "seduta_id": s.seduta_id, "subscription_id": .str(calendarioTraining), "uid": s.id,
-                    "summary": .str(fatta + s.titolo.t), "description": s.sottotitolo, "location": nil,
-                    "start_at": .str(si), "end_at": .str(sf), "all_day": false, "status": s.stato, "colore": s.colore]
+            return ["id": s.id, "own_event_id": nil, "seduta_id": s.seduta_id, "subscription_id": fitness?.id ?? .str(calendarioTraining), "uid": s.id,
+                    "summary": .str(fatta + s.titolo.t), "description": s.sottotitolo, "location": s.tapis.vero ? "Tapis · Palestra" : nil,
+                    "start_at": .str(si), "end_at": .str(sf), "all_day": false, "status": s.stato, "colore": fitness == nil ? s.colore : nil]
         }
     }
 

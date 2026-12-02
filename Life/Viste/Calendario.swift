@@ -117,20 +117,25 @@ struct DettaglioEvento: View {
     let modifica: (String) -> Void
     @Environment(\.dismiss) private var chiudi
 
+    @State private var modificaSeduta = false
+    @State private var schedaTraining = false
+
     var body: some View {
-        // Una seduta del Training si apre con la sua scheda (passi, esercizi, Inizia, Garmin)
-        if let seduta = evento.seduta_id.str {
-            SchedaSedutaDaFuori(id: seduta)
-        } else {
-            dettaglio
-        }
+        dettaglio
+            .sheet(isPresented: $modificaSeduta) {
+                if let s = evento.seduta_id.str { EditorSeduta(id: s) { chiudi() } }
+            }
+            .sheet(isPresented: $schedaTraining) {
+                if let s = evento.seduta_id.str { SchedaSedutaDaFuori(id: s) }
+            }
     }
 
     @ViewBuilder
     private var dettaglio: some View {
         let sorgente = Azioni.sorgenti.first { $0.id == evento.subscription_id.t }
-        let proprio = !evento.own_event_id.isNull
-        let ripetuto = proprio && evento.id.t.contains("@")
+        let seduta = evento.seduta_id.str
+        let proprio = !evento.own_event_id.isNull || seduta != nil
+        let ripetuto = !evento.own_event_id.isNull && evento.id.t.contains("@")
         let lezione = proprio ? nil : Lezione(evento)
         let primo = Tempo.dataRoma(evento.start_at.str) ?? ""
         let fine = Tempo.data(evento.end_at.str)
@@ -162,7 +167,21 @@ struct DettaglioEvento: View {
                 } else if evento.description.vero {
                     Section { Text(evento.description.t).font(.subheadline).foregroundStyle(Color.secondarioLife).textSelection(.enabled) }
                 }
-                if proprio {
+                if seduta != nil {
+                    Section {
+                        Button { schedaTraining = true } label: { ApriInTraining() }
+                            .buttonStyle(.plain)
+                    }
+                }
+                if let seduta {
+                    Section {
+                        Button { modificaSeduta = true } label: { Label("Modifica", systemImage: "pencil") }
+                        Button(role: .destructive) {
+                            Logica.s.chiama("allenamenti.coach.eliminaSeduta", .str(seduta))
+                            chiudi()
+                        } label: { Label("Elimina", systemImage: "trash") }
+                    }
+                } else if proprio {
                     Section {
                         Button {
                             let id = evento.own_event_id.t
@@ -179,6 +198,98 @@ struct DettaglioEvento: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fine") { chiudi() } } }
         }
+    }
+}
+
+// MARK: - Le sedute del Training nel calendario
+
+/// La riga «Apri in Training», come i rimandi fra app di iOS: icona dell'app, cosa trovi, freccia.
+struct ApriInTraining: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "figure.run")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(LinearGradient(colors: [Color(hex: "#FF6961"), Color(hex: "#FF3B30")], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Apri in Training").font(.subheadline.weight(.semibold))
+                Text("Passi, ritmi, esercizi, Inizia e Garmin").font(.caption).foregroundStyle(Color.secondarioLife)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.terziarioLife)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// Una seduta modificata come un evento: titolo, giorno, ora, durata, note. Scrive nel piano del Training.
+struct EditorSeduta: View {
+    let id: String
+    var fatto: () -> Void = {}
+    @Environment(\.dismiss) private var chiudi
+    @State private var titolo = ""
+    @State private var inizio = Date()
+    @State private var minuti = 45
+    @State private var note = ""
+    @State private var caricata = false
+
+    var body: some View {
+        let fitness = Azioni.calendarioFitness
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Titolo", text: $titolo).font(.title3.weight(.semibold))
+                    HStack(spacing: 8) {
+                        Circle().fill(Color.life(fitness?.color.str)).frame(width: 10, height: 10)
+                        Text(fitness?.name.str ?? "Fitness").foregroundStyle(Color.secondarioLife)
+                    }
+                    .font(.subheadline)
+                }
+                Section {
+                    DatePicker("Inizio", selection: $inizio)
+                    Stepper(value: $minuti, in: 15...300, step: 5) {
+                        HStack {
+                            Text("Durata")
+                            Spacer()
+                            Text(minuti >= 60 ? "\(minuti / 60) h\(minuti % 60 > 0 ? " \(minuti % 60)'" : "")" : "\(minuti)'").monospacedDigit().foregroundStyle(Color.secondarioLife)
+                        }
+                    }
+                }
+                Section {
+                    TextField("Note", text: $note, axis: .vertical).lineLimit(2...6)
+                }
+            }
+            .navigationTitle("Modifica seduta")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annulla") { chiudi() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Salva") {
+                        let g = Tempo.dataRoma(inizio)
+                        Logica.s.chiama("allenamenti.regole.modificaSeduta", .str(id), ["titolo": .str(titolo), "data": .str(g), "ora": .str(Tempo.oraRoma(inizio)), "minuti": .num(Double(minuti)), "note": .str(note)])
+                        GarminBridge.inviaSubito(id)
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        chiudi()
+                        fatto()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+            .onAppear(perform: carica)
+        }
+    }
+
+    private func carica() {
+        guard !caricata else { return }
+        caricata = true
+        let s = Logica.s.chiama("allenamenti.coach.seduteVive").list.first { $0.id.t == id } ?? .null
+        titolo = s.titolo.t
+        let dow = Tempo.giornoSettimana(s.data.t)
+        let ora = s.ora.str.flatMap { $0.count == 5 ? $0 : nil } ?? (dow == 0 || dow == 6 ? "10:30" : "17:30")
+        inizio = Tempo.istante(s.data.t, ora)
+        minuti = max(15, s.minuti.int ?? 45)
+        note = s.note.t
     }
 }
 

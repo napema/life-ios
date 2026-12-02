@@ -1068,7 +1068,7 @@ private final class ControlloreDito: NSObject, UIGestureRecognizerDelegate {
         let inizio = Tempo.istante(p.giorno, oraCalendario(p.inizio))
         if let e = p.evento, let seduta = e.seduta_id.str {
             // Una seduta: cambia giorno e ora nel Training (e va subito sull'orologio)
-            Logica.s.chiama("allenamenti.regole.spostaSeduta", .str(seduta), .str(p.giorno), .str(oraCalendario(p.inizio)), .str("calendario"))
+            Logica.s.chiama("allenamenti.regole.modificaSeduta", .str(seduta), ["data": .str(p.giorno), "ora": .str(oraCalendario(p.inizio)), "minuti": .num(Double(max(15, p.fine - p.inizio)))])
             GarminBridge.inviaSubito(seduta)
         } else if let e = p.evento, let id = e.own_event_id.str {
             let fine = inizio.addingTimeInterval(Double(p.fine - p.inizio) * 60)

@@ -1,7 +1,7 @@
 import SwiftUI
 
-// Il coach dell'alimentazione per il 5000, in cima a Pasti: il bersaglio di oggi (dalla seduta del
-// Training), cosa fare e quando, com'è andata in un tocco, il peso a medie e la correzione proposta.
+// Il coach dell'alimentazione per il 5000, a pezzi dentro Pasti: il bersaglio di oggi (dalla seduta del
+// Training), cosa fare e quando, il peso a medie e la correzione proposta.
 // Tutta la logica è in pasti/coach.js (la stessa di Windows).
 
 @discardableResult
@@ -16,23 +16,16 @@ private let macroCoach: [(k: String, nome: String, colore: Color)] = [
     ("g", "Grassi", Color(hex: "#64D2FF")),
 ]
 
-struct CoachPasti: View {
+/// Il bersaglio di oggi: tipo di giornata, calorie, macro, la seduta che lo decide.
+struct CoachOggi: View {
     let iso: String
     @ObservedObject private var logica = Logica.s
-    @State private var peso = ""
-    @FocusState private var pesoAttivo: Bool
 
     var body: some View {
         let _ = logica.versione
         let o = coach("oggi", .str(iso))
         let b = o.bersagli
-        let tipo = coach("TIPI")[b.tipo.t]
-        let a = coach("andamento", .str(iso))
-        VStack(spacing: 12) {
-            oggi(o: o, b: b, tipo: tipo)
-            esiti
-            pesoCarta(a: a, proposta: o.proposta)
-        }
+        oggi(o: o, b: b, tipo: coach("TIPI")[b.tipo.t])
     }
 
     // MARK: Oggi
@@ -40,7 +33,6 @@ struct CoachPasti: View {
     private func oggi(o: J, b: J, tipo: J) -> some View {
         let colore = Color(hex: tipo.colore.str ?? "#8E8E93")
         let totale = max(1, b.p.d * 4 + b.c.d * 4 + b.g.d * 9)
-        let adesso = String(Date().formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))
         return Carta {
             HStack {
                 Text(tipo.nome.t.uppercased()).font(.caption.weight(.bold)).foregroundStyle(colore)
@@ -83,72 +75,49 @@ struct CoachPasti: View {
                 }
             }
             Text(tipo.perche.t).font(.footnote).foregroundStyle(Color.secondarioLife)
-            let consigli = o.consigli.list
-            if !consigli.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
+        }
+    }
+}
+
+/// Cosa fare oggi e quando (colazione, carboidrati prima della seduta, pesata, caffè prima del test…).
+struct CoachConsigli: View {
+    let iso: String
+    @ObservedObject private var logica = Logica.s
+
+    var body: some View {
+        let _ = logica.versione
+        let consigli = coach("oggi", .str(iso)).consigli.list
+        let adesso = String(Date().formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))
+        if !consigli.isEmpty {
+            Sezione("Oggi, in ordine") {
+                Carta(padding: 12) {
                     ForEach(Array(consigli.enumerated()), id: \.offset) { i, c in
                         if i > 0 { Divider() }
                         HStack(alignment: .top, spacing: 10) {
                             Text(c.ora.t).font(.footnote).foregroundStyle(Color.secondarioLife).monospacedDigit().frame(width: 42, alignment: .leading)
                             Text(iconaConsiglio[c.tipo.t] ?? "•")
                             Text(c.testo.t).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
                         }
-                        .padding(.vertical, 7)
+                        .padding(.vertical, 4)
                         .opacity(c.ora.t < adesso ? 0.5 : 1)
                     }
                 }
             }
         }
     }
+}
 
-    // MARK: Com'è andata
+/// Il peso a medie settimanali, la pesata di oggi e la correzione proposta (±150).
+struct CoachPeso: View {
+    let iso: String
+    @ObservedObject private var logica = Logica.s
+    @State private var peso = ""
+    @FocusState private var pesoAttivo: Bool
 
-    private var esiti: some View {
-        Carta {
-            Text("COM'È ANDATA").font(.caption.weight(.semibold)).foregroundStyle(Color.secondarioLife)
-            riga(Tempo.piuGiorni(iso, -1), "Ieri")
-            Divider()
-            riga(iso, "Oggi")
-            Text("Un tocco basta: il coach usa questi segni e il peso per le correzioni.").font(.caption).foregroundStyle(Color.terziarioLife)
-        }
-    }
-
-    private func riga(_ g: String, _ nome: String) -> some View {
-        let r = coach("giorno", .str(g))
-        let esito = r.esito.str
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(nome).font(.subheadline.weight(.semibold))
-            HStack(spacing: 6) {
-                ForEach([("linea", "In linea", "#30D158"), ("sopra", "Sopra", "#FF9500"), ("sotto", "Sotto", "#0A84FF")], id: \.0) { e in
-                    chip(e.1, attivo: esito == e.0, colore: Color(hex: e.2)) {
-                        coach("segnaGiorno", .str(g), ["esito": esito == e.0 ? J.null : J.str(e.0)])
-                    }
-                }
-            }
-            HStack(spacing: 6) {
-                let col = r.colazione
-                chip(col.isNull ? "Colazione" : col.vero ? "Colazione ✓" : "Colazione saltata", attivo: !col.isNull, colore: col.isNull || col.vero ? Color(hex: "#30D158") : Color(hex: "#FF453A")) {
-                    let nuovo: J = col.isNull ? J.bool(true) : col.vero ? J.bool(false) : J.null
-                    coach("segnaGiorno", .str(g), ["colazione": nuovo])
-                }
-                chip("Alcol", attivo: r.alcol.vero, colore: Color(hex: "#FF9500")) {
-                    coach("segnaGiorno", .str(g), ["alcol": J.bool(!r.alcol.vero)])
-                }
-            }
-        }
-    }
-
-    private func chip(_ testo: String, attivo: Bool, colore: Color, azione: @escaping () -> Void) -> some View {
-        Button {
-            UISelectionFeedbackGenerator().selectionChanged()
-            azione()
-        } label: {
-            Text(testo).font(.footnote.weight(.medium))
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .foregroundStyle(attivo ? Color.black : Color.primary)
-                .background(attivo ? colore : Color(uiColor: .tertiarySystemFill), in: Capsule())
-        }
-        .buttonStyle(.plain)
+    var body: some View {
+        let _ = logica.versione
+        pesoCarta(a: coach("andamento", .str(iso)), proposta: coach("oggi", .str(iso)).proposta)
     }
 
     // MARK: Peso
