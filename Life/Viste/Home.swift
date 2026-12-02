@@ -1,13 +1,26 @@
 import SwiftUI
 
-/// La scheda «Oggi» di Life: adesso, la giornata e un colpo d'occhio su ogni mini-app.
+/// Home — Life Coach in stile iOS 27 Liquid Glass ("Domus").
+/// Calma, ariosa, zero sovraccarico:
+/// 1. Briefing del Coach (una frase chiara + anello unico della giornata)
+/// 2. Unica Focus Card «Adesso» (una sola cosa alla volta, con azione diretta)
+/// 3. Pulse di oggi (griglia 2×2 pulita: Budget, Pasti, Abitudini, Training + pillola Rank se rilevante)
+/// 4. Prossimi passi (un solo contenitore compatto con selettore Prossimi · To do · Abitudini)
 struct Home: View {
     private func apriModulo(_ m: Modulo) { Instradatore.s.apri(m) }
     private func cambiaScheda(_ s: String) { Instradatore.s.apri(s == "calendario" ? .calendario : .todo) }
+
     @ObservedObject private var archivio = Archivio.s
     @ObservedObject private var logica = Logica.s
     @State private var ora = Date()
     @State private var taskAperto: TaskAperto?
+    @State private var filtroPassi: FiltroPassi = .prossimi
+
+    private enum FiltroPassi: String, CaseIterable {
+        case prossimi = "Prossimi"
+        case todo = "To do"
+        case abitudini = "Abitudini"
+    }
 
     private struct VoceAgenda: Identifiable {
         let id: String
@@ -21,6 +34,8 @@ struct Home: View {
         let apre: () -> Void
     }
 
+    // MARK: - Compattazione agenda (invariata, zero duplicati)
+
     private func voceEvento(_ e: J, sorgenti: [Sorgente], adessoIso: String) -> VoceAgenda {
         let l = e.own_event_id.isNull ? Lezione.di(e) : nil
         let inizio = Tempo.oraRoma(e.start_at.str) ?? "00:00"
@@ -30,18 +45,24 @@ struct Home: View {
         let nome = l?.titolo ?? (e.summary.t.isEmpty ? "(senza titolo)" : e.summary.t)
         let sotto = [orario, l?.dove ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         let fatta = !e.all_day.vero && e.end_at.t < adessoIso
-        return VoceAgenda(id: "e:\(e.id.t)", quando: e.all_day.vero ? -1 : min(inizio), etichetta: e.all_day.vero ? "tutto" : inizio, fine: e.all_day.vero ? nil : fine, nome: nome, sotto: sotto, colore: colore, fatta: fatta) { cambiaScheda("calendario") }
+        return VoceAgenda(
+            id: "e:\(e.id.t)",
+            quando: e.all_day.vero ? -1 : min(inizio),
+            etichetta: e.all_day.vero ? "tutto" : inizio,
+            fine: e.all_day.vero ? nil : fine,
+            nome: nome,
+            sotto: sotto,
+            colore: colore,
+            fatta: fatta
+        ) { cambiaScheda("calendario") }
     }
 
-    /// Le prove non si fondono mai: restano da sole.
     private func eProva(_ e: J, sorgenti: [Sorgente]) -> Bool {
         let titolo = e.summary.t.lowercased()
         let cal = (sorgenti.first { $0.id == e.subscription_id.t }?.nome ?? "").lowercased()
         return titolo.contains("accertament") || titolo.contains("esame") || titolo.contains("valutazion") || cal.contains("valutazion") || cal.contains("accertament")
     }
 
-    /// La giornata compatta (come sul PC): i periodi consecutivi dello stesso calendario, con al massimo
-    /// 15 minuti di pausa, diventano un blocco solo: «SUE · 08:20 – 18:30 · 11 periodi».
     private func compatta(_ eventi: [J], sorgenti: [Sorgente], adessoIso: String, oraMin: Int) -> [VoceAgenda] {
         var fuori: [VoceAgenda] = []
         var perCal: [String: [J]] = [:]
@@ -83,7 +104,16 @@ struct Home: View {
                 let inCorso = figli.first { !$0.fatta && $0.quando <= oraMin }
                 let coda = inCorso.map { " · ora: \($0.nome)" } ?? ""
                 let sotto = "\(da) – \(a) · \(gruppo.count) periodi" + coda
-                fuori.append(VoceAgenda(id: "b:\(c):\(gruppo[0].id.t)", quando: min(da), etichetta: da, fine: a, nome: nomeCal, sotto: sotto, colore: Color.life(sorgenti.first { $0.id == c }?.colore), fatta: fineIso < adessoIso) { cambiaScheda("calendario") })
+                fuori.append(VoceAgenda(
+                    id: "b:\(c):\(gruppo[0].id.t)",
+                    quando: min(da),
+                    etichetta: da,
+                    fine: a,
+                    nome: nomeCal,
+                    sotto: sotto,
+                    colore: Color.life(sorgenti.first { $0.id == c }?.colore),
+                    fatta: fineIso < adessoIso
+                ) { cambiaScheda("calendario") })
             }
         }
         return fuori
@@ -94,16 +124,29 @@ struct Home: View {
         return (p.first ?? 0) * 60 + (p.count > 1 ? p[1] : 0)
     }
 
+    private func dataLunga(_ g: String) -> String {
+        let (_, m, d) = Tempo.parti(g)
+        return "\(Tempo.settimanaLunga[Tempo.giornoSettimana(g)].maiuscola) \(d) \(Tempo.mesiLunghi[m - 1].lowercased())"
+    }
+
+    // MARK: - Body
+
     var body: some View {
         let _ = archivio.versione
         let _ = logica.versione
         let oggi = Tempo.oggi()
-        let tasks = Azioni.tasks.filter { Azioni.inOggi($0, oggi) }
+        let tasks = Azioni.tasks.filter { Azioni.inOggi($0, oggi) }.sorted(by: Azioni.ordina)
         let (da, a) = Tempo.intervallo(oggi)
         let eventi = Azioni.eventi(da: da, a: a)
         let sorgenti = Azioni.sorgenti
+
         let carte = logica.chiama("home.oggi")
         let q = logica.chiama("home.quadro")
+        let tr = logica.chiama("allenamenti.coach.quadroV2", .str(oggi), .n(0))
+        let regoleTr = logica.chiama("allenamenti.regole.regoleOggi", .str(oggi))
+        let pastoB = logica.chiama("pasti.calcolo.bersagli")
+        let pastoG = logica.chiama("pasti.calcolo.giornata", .str(oggi))
+
         let oraMin = min(Tempo.oraRoma(ora))
         let adessoIso = Tempo.iso(ora)
         let fasce: [String: (Int, String)] = ["mattina": (7, "mattina"), "pomeriggio": (13, "pom."), "preWorkout": (17, "pre"), "sera": (20, "sera"), "qualsiasi": (23, "")]
@@ -111,73 +154,98 @@ struct Home: View {
         var agenda: [VoceAgenda] = compatta(eventi, sorgenti: sorgenti, adessoIso: adessoIso, oraMin: oraMin)
         agenda += tasks.filter { $0.due_has_time.vero && !$0.due_at.isNull }.map { t in
             let o = Azioni.ora(t) ?? "00:00"
-            return VoceAgenda(id: "t:\(t.id.t)", quando: min(o), etichetta: o, fine: nil, nome: t.title.t.isEmpty ? "Senza titolo" : t.title.t, sotto: "Task", colore: .successoLife, fatta: false) { cambiaScheda("oggi") }
+            return VoceAgenda(id: "t:\(t.id.t)", quando: min(o), etichetta: o, fine: nil, nome: t.title.t.isEmpty ? "Senza titolo" : t.title.t, sotto: "Task", colore: .successoLife, fatta: false) { taskAperto = TaskAperto(task: t) }
         }
         for v in q.giornata.list where v.chiave.t != "oggi:lavoro" {
             if v.modulo.t == "allenamenti", eventi.contains(where: { $0.summary.t.trimmingCharacters(in: .whitespaces).lowercased() == v.nome.t.trimmingCharacters(in: .whitespaces).lowercased() }) { continue }
             let m = Modulo.di(v.modulo.t)
             let f = fasce[v.fascia.str ?? "qualsiasi"]
-            agenda.append(VoceAgenda(id: "m:\(v.chiave.t)", quando: v.ora.str.map(min) ?? (f?.0 ?? 23) * 60, etichetta: v.ora.str ?? f?.1 ?? "", fine: nil, nome: v.nome.t, sotto: v.dentro.str, colore: Color(hex: m?.colore ?? "#8E8E93"), fatta: v.fatta.vero || v.saltata.vero) {
-                if let m { apriModulo(m) }
-            })
+            agenda.append(VoceAgenda(
+                id: "m:\(v.chiave.t)",
+                quando: v.ora.str.map(min) ?? (f?.0 ?? 23) * 60,
+                etichetta: v.ora.str ?? f?.1 ?? "",
+                fine: nil,
+                nome: v.nome.t,
+                sotto: v.dentro.str,
+                colore: Color(hex: m?.colore ?? "#8E8E93"),
+                fatta: v.fatta.vero || v.saltata.vero
+            ) { if let m { apriModulo(m) } })
         }
         agenda.sort { $0.quando < $1.quando }
-        let passate = agenda.filter(\.fatta).count
+
         let restano = agenda.filter { !$0.fatta }
         let prossima = agenda.first { !$0.fatta && ($0.fine.map(min) ?? $0.quando) >= oraMin }
 
         let fin = carte.finanze
         let abi = carte.abitudini
-        let tra = carte.allenamenti
-        let mob = carte.mobilita
         let rnk = carte.rank
         let gettoni = (abi.gettoni.isNull ? abi.giornata : abi.gettoni).list.sorted { ($0.ora.str ?? "99") < ($1.ora.str ?? "99") }
         let fatteAbi = gettoni.filter { $0.fatta.vero || $0.saltata.vero }.count
+        let abiRimaste = gettoni.filter { !$0.fatta.vero && !$0.saltata.vero }
+
+        let seduteOggi = tr.seduteOggi.list
+        let eFattaSeduta: (J) -> Bool = { ["verde", "giallo", "arancione"].contains($0.conformita.stato.t) || $0.stato.t == "fatto" || $0.stato.t == "minima" }
+        let sedutaAperta = seduteOggi.first(where: { !eFattaSeduta($0) })
+        let sedutaFatta = sedutaAperta == nil ? seduteOggi.first : nil
+
+        let totPunti = gettoni.count + (seduteOggi.isEmpty ? 0 : 1) + agenda.count
+        let fattiPunti = fatteAbi + (sedutaFatta != nil ? 1 : 0) + (agenda.count - restano.count)
+        let progressoOggi = totPunti > 0 ? Double(fattiPunti) / Double(totPunti) : 1.0
 
         return ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
-                // Il personal trainer: la seduta di oggi sta in cima finché non è fatta
-                let tr = logica.chiama("allenamenti.coach.quadroV2", .str(oggi), .n(0))
-                cartaAllenamento(tr)
+            VStack(alignment: .leading, spacing: 22) {
+                // 1. Briefing del Life Coach: una frase chiara + anello unico della giornata
+                briefingCoach(
+                    progresso: progressoOggi,
+                    prio: q.prio.list.first,
+                    sedutaAperta: sedutaAperta,
+                    sedutaFatta: sedutaFatta,
+                    restano: restano.count,
+                    tasks: tasks.count,
+                    abiRimaste: abiRimaste.count,
+                    oraMin: oraMin
+                )
 
-                eroe(q, prossima, oraMin, restano: restano.count)
+                // 2. Unica Focus Card «ADESSO» (stile Domus Liquid Glass)
+                focusCard(
+                    q: q,
+                    sedutaAperta: sedutaAperta,
+                    regoleTr: regoleTr,
+                    prossima: prossima,
+                    primoTask: tasks.first,
+                    oraMin: oraMin,
+                    restano: restano.count
+                )
 
-                // Il colpo d'occhio: tre tessere uguali, sempre sulla stessa riga
-                HStack(alignment: .top, spacing: 12) {
-                    tesseraFinanze(fin)
-                    tesseraAbitudini(gettoni, fatte: fatteAbi)
-                    tesseraPasti(oggi, oraMin)
-                }
+                // 3. Pulse di oggi: griglia 2×2 pulita, simmetrica, senza rumore
+                pulseOggi(
+                    fin: fin,
+                    pastoB: pastoB,
+                    pastoG: pastoG,
+                    gettoni: gettoni,
+                    fatteAbi: fatteAbi,
+                    tr: tr,
+                    sedutaAperta: sedutaAperta,
+                    sedutaFatta: sedutaFatta
+                )
 
-                if gettoni.contains(where: { !$0.fatta.vero && !$0.saltata.vero }) {
-                    blocco("Abitudini di oggi", coda: "\(fatteAbi)/\(gettoni.count)") { fileAbitudini(gettoni) }
-                }
+                // Pillola Rank compatta (solo se c'è una prova o stato rilevante)
+                pillolaRank(rnk)
 
-                blocco("La giornata", coda: passate > 0 ? "\(passate) passate" : "", apri: { cambiaScheda("calendario") }) {
-                    elencoAgenda(restano, totale: agenda.count)
-                }
-
-                blocco("To do", coda: tasks.isEmpty ? "" : "\(tasks.count)", apri: { cambiaScheda("oggi") }) {
-                    elencoTodo(tasks)
-                }
-
-                let righe = righeModuli(tra: tra, mob: mob, rnk: rnk)
-                if !righe.isEmpty {
-                    blocco("Le tue app") {
-                        Elenco {
-                            ForEach(Array(righe.enumerated()), id: \.offset) { i, r in
-                                if i > 0 { Divider().padding(.leading, 58) }
-                                rigaModulo(r)
-                            }
-                        }
-                    }
-                }
+                // 4. Un solo blocco «Prossimi passi» con selettore pulito (niente 3 liste infinite)
+                bloccoProssimiPassi(
+                    restano: restano,
+                    totaleAgenda: agenda.count,
+                    tasks: tasks,
+                    abiRimaste: abiRimaste,
+                    totaleAbi: gettoni.count
+                )
             }
             .padding(.horizontal, 16)
-            .padding(.top, 6)
-            .padding(.bottom, 36)
+            .padding(.top, 8)
+            .padding(.bottom, 40)
         }
-        .background(Color.sfondoLife)
+        .background(sfondoAmbientale)
         .navigationTitle(logica.chiama("home.saluto", .n(Calendar.current.component(.hour, from: ora))).t)
         .navigationSubtitle(dataLunga(oggi))
         .toolbarTitleDisplayMode(.inlineLarge)
@@ -186,374 +254,709 @@ struct Home: View {
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { ora = $0 }
     }
 
-    private func dataLunga(_ g: String) -> String {
-        let (_, m, d) = Tempo.parti(g)
-        return "\(Tempo.settimanaLunga[Tempo.giornoSettimana(g)].maiuscola) \(d) \(Tempo.mesiLunghi[m - 1].lowercased())"
-    }
-
-    // MARK: I mattoni (tutti con le stesse misure: 16 di margine, angoli da 22)
-
-    /// Un blocco con il titolo a sinistra e, a destra, il conteggio (toccando il titolo si apre l'app).
-    private func blocco<C: View>(_ titolo: String, coda: String = "", apri: (() -> Void)? = nil, @ViewBuilder contenuto: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button { apri?() } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(titolo).font(.title3.weight(.bold)).foregroundStyle(Color.primary)
-                    if apri != nil { Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Color.terziarioLife) }
-                    Spacer()
-                    Text(coda).font(.subheadline).monospacedDigit().foregroundStyle(Color.secondarioLife)
-                }
-                .padding(.horizontal, 4)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(apri == nil)
-            contenuto()
+    /// Sfondo calmo con leggerissimo alone morbido in alto (stile iOS 27 Liquid Glass / Domus).
+    private var sfondoAmbientale: some View {
+        ZStack(alignment: .top) {
+            Color.sfondoLife.ignoresSafeArea()
+            RadialGradient(
+                colors: [Color.accentoLife.opacity(0.08), Color.clear],
+                center: .topTrailing,
+                startRadius: 20,
+                endRadius: 340
+            )
+            .ignoresSafeArea()
         }
     }
 
-    private struct Elenco<C: View>: View {
-        @ViewBuilder var contenuto: () -> C
-        var body: some View {
-            VStack(spacing: 0) { contenuto() }
-                .frame(maxWidth: .infinity)
-                .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        }
-    }
+    // MARK: - 1. Briefing del Life Coach
 
-    /// Il quadratino colorato con il simbolo, come nelle Impostazioni di iOS.
-    private func simbolo(_ icona: String, _ colore: Color, lato: CGFloat = 30) -> some View {
-        Image(systemName: icona)
-            .font(.system(size: lato * 0.5, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: lato, height: lato)
-            .background(colore.gradient, in: RoundedRectangle(cornerRadius: lato * 0.28, style: .continuous))
-    }
-
-    // MARK: Adesso
-
-    @ViewBuilder
-    private func eroe(_ q: J, _ prossima: VoceAgenda?, _ oraMin: Int, restano: Int) -> some View {
-        if let v = q.prio.list.first {
-            let tardi = v.quando.str == "tardi"
-            let m = Modulo.di(v.modulo.t)
-            let s = [v.dentro.str, v.nomeFascia.str].compactMap { $0 }.joined(separator: " · ")
-            schedaEroe(etichetta: tardi ? "In ritardo" : "Adesso", colore: tardi ? .pericoloLife : Color(hex: m?.colore ?? "#0A84FF"), icona: m?.icona ?? "bolt.fill", titolo: v.nome.t, sotto: s) {
-                if v.habitId.vero {
-                    pulsanteEroe("Fatto", colore: Color(hex: m?.colore ?? "#0A84FF")) {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        logica.chiama("home.fai", v)
-                    }
-                } else if v.apre.vero, let m {
-                    pulsanteEroe(v.apre.t.contains("/inizia") ? "Avvia" : "Apri", colore: Color(hex: m.colore)) { apriModulo(m) }
-                }
-            }
-        } else if let p = prossima, p.etichetta.contains(":"), p.quando - oraMin > -60, p.quando - oraMin < 240 {
-            let fra = p.quando - oraMin
-            schedaEroe(etichetta: fra <= 0 ? "Adesso" : fra < 60 ? "Tra \(fra) min" : "Alle \(p.etichetta)", colore: p.colore, icona: "calendar", titolo: p.nome, sotto: p.sotto ?? "") {
-                pulsanteEroe("Apri", colore: p.colore, azione: p.apre)
-            }
-        } else {
-            schedaEroe(etichetta: "Oggi", colore: .accentoLife, icona: "sun.max.fill", titolo: restano == 0 ? "Niente in programma" : "\(restano) \(restano == 1 ? "cosa" : "cose") da fare", sotto: restano == 0 ? "Giornata libera: goditela." : "La prossima è più avanti.") {
-                EmptyView()
-            }
-        }
-    }
-
-    private func schedaEroe<A: View>(etichetta: String, colore: Color, icona: String, titolo: String, sotto: String, @ViewBuilder azione: () -> A) -> some View {
-        HStack(alignment: .center, spacing: 14) {
-            simbolo(icona, colore, lato: 44)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(etichetta.uppercased()).font(.caption.weight(.bold)).foregroundStyle(colore)
-                Text(titolo).font(.title3.weight(.semibold)).lineLimit(2)
-                if !sotto.isEmpty { Text(sotto).font(.subheadline).foregroundStyle(Color.secondarioLife).lineLimit(2) }
+    private func briefingCoach(
+        progresso: Double,
+        prio: J?,
+        sedutaAperta: J?,
+        sedutaFatta: J?,
+        restano: Int,
+        tasks: Int,
+        abiRimaste: Int,
+        oraMin: Int
+    ) -> some View {
+        let frase = fraseCoach(prio: prio, sedutaAperta: sedutaAperta, sedutaFatta: sedutaFatta, restano: restano, tasks: tasks, abiRimaste: abiRimaste, oraMin: oraMin)
+        let perc = Int((min(1, max(0, progresso)) * 100).rounded())
+        return HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("IL TUO FOCUS")
+                    .font(.caption2.weight(.bold))
+                    .tracking(0.8)
+                    .foregroundStyle(Color.secondarioLife)
+                Text(frase)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.primary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            azione()
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
-        .background(
-            LinearGradient(colors: [colore.opacity(0.22), Color.cartaLife], startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-        )
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(colore.opacity(0.25), lineWidth: 1))
-    }
-
-    private func pulsanteEroe(_ testo: String, colore: Color, azione: @escaping () -> Void) -> some View {
-        Button(action: azione) {
-            Text(testo).font(.subheadline.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 16).frame(height: 34).background(colore, in: Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: Le tessere
-
-    private func tessera<C: View>(_ titolo: String, icona: String, colore: Color, apri: @escaping () -> Void, @ViewBuilder contenuto: () -> C) -> some View {
-        Button(action: apri) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: icona).font(.caption.weight(.semibold)).foregroundStyle(colore)
-                    Text(titolo).font(.caption.weight(.semibold)).foregroundStyle(Color.secondarioLife).lineLimit(1)
-                }
-                contenuto()
-                Spacer(minLength: 0)
+            ZStack {
+                Anello(valore: progresso, misura: 46, spessore: 5, colore: perc >= 85 ? .successoLife : .accentoLife)
+                Text("\(perc)%")
+                    .font(.system(size: 11, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.primary)
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 118, maxHeight: 118, alignment: .topLeading)
-            .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
-    private func tesseraFinanze(_ fin: J) -> some View {
-        tessera("Oggi", icona: "eurosign.circle.fill", colore: Color(hex: "#FF9500"), apri: { Modulo.di("finanze").map(apriModulo) }) {
-            Text(fin.isNull ? "—" : (fin.oggiPuoi.str ?? fin.valore.str ?? "—"))
-                .font(.title2.weight(.semibold)).monospacedDigit()
-                .foregroundStyle(fin.oggiMale.vero ? Color.pericoloLife : Color.primary)
-                .lineLimit(1).minimumScaleFactor(0.5)
-            Text(fin.oggiMale.vero ? "oltre il budget" : "da spendere").font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1)
+    private func fraseCoach(
+        prio: J?,
+        sedutaAperta: J?,
+        sedutaFatta: J?,
+        restano: Int,
+        tasks: Int,
+        abiRimaste: Int,
+        oraMin: Int
+    ) -> String {
+        if let p = prio, p.quando.str == "tardi" {
+            return "Chiudi prima «\(p.nome.t)», poi il resto scivola via leggero."
         }
-    }
-
-    private func tesseraAbitudini(_ gettoni: [J], fatte: Int) -> some View {
-        tessera("Abitudini", icona: "checkmark.seal.fill", colore: Color(hex: "#5E5CE6"), apri: { Modulo.di("abitudini").map(apriModulo) }) {
-            HStack(spacing: 8) {
-                Anello(valore: gettoni.isEmpty ? 0 : Double(fatte) / Double(gettoni.count), misura: 34, spessore: 5, colore: Color(hex: "#5E5CE6"))
-                Text("\(fatte)").font(.title2.weight(.semibold)).monospacedDigit()
-                    + Text("/\(gettoni.count)").font(.subheadline).foregroundColor(Color.secondarioLife)
+        if let s = sedutaAperta {
+            let orario = s.ora.str.map { " alle \($0)" } ?? ""
+            if oraMin >= 19 * 60 {
+                return "Manca solo l'allenamento: anche la versione minima vale tutto."
             }
-            Text(gettoni.isEmpty ? "niente oggi" : fatte == gettoni.count ? "tutte fatte" : "da fare \(gettoni.count - fatte)").font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1)
+            return "Oggi conta «\(s.titolo.t)»\(orario). Una cosa alla volta."
         }
-    }
-
-    private func tesseraPasti(_ oggi: String, _ oraMin: Int) -> some View {
-        let b = logica.chiama("pasti.calcolo.bersagli")
-        let g = logica.chiama("pasti.calcolo.giornata", .str(oggi))
-        let kcal = Int(g.totale.kcal.d)
-        let obiettivo = b.kcal.int ?? 0
-        return tessera("Pasti", icona: "fork.knife", colore: Color(hex: "#FF2D55"), apri: { Modulo.di("pasti").map(apriModulo) }) {
-            HStack(spacing: 8) {
-                Anello(valore: obiettivo > 0 ? Double(kcal) / Double(obiettivo) : 0, misura: 34, spessore: 5, colore: Color(hex: "#FF2D55"))
-                Text("\(kcal)").font(.title2.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+        if sedutaFatta != nil && restano == 0 && tasks == 0 && abiRimaste == 0 {
+            return "Giornata chiusa al 100%. Recupera e goditi la serata."
+        }
+        if sedutaFatta != nil {
+            if abiRimaste > 0 {
+                return "Allenamento già portato a casa. Ti restano solo \(abiRimaste) abitudini."
             }
-            Text(obiettivo > 0 ? "di \(obiettivo) kcal" : "kcal oggi").font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1)
+            return "Allenamento fatto. Il resto della giornata è in discesa."
         }
+        if restano == 0 && tasks == 0 {
+            return "Giornata leggera e libera. Prenditi il tuo ritmo."
+        }
+        if tasks > 0 {
+            return "Poche cose chiare oggi: \(tasks) \(tasks == 1 ? "task" : "task") e \(restano) \(restano == 1 ? "impegno" : "impegni")."
+        }
+        return "Tutto sotto controllo. Segui solo il prossimo passo qui sotto."
     }
 
-    // MARK: Abitudini di oggi (si segnano da qui)
-
-    private func fileAbitudini(_ gettoni: [J]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(gettoni, id: \.self) { r in
-                    let fatta = r.fatta.vero || r.saltata.vero
-                    Button {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        var v = r
-                        v["modulo"] = "abitudini"
-                        logica.chiama("home.fai", v)
-                    } label: {
-                        VStack(spacing: 6) {
-                            Text(r.emoji.str ?? "⭐️").font(.system(size: 24))
-                                .frame(width: 54, height: 54)
-                                .background(fatta ? Color(hex: "#5E5CE6").opacity(0.25) : Color.cartaLife, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .overlay(alignment: .bottomTrailing) {
-                                    if fatta {
-                                        Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).foregroundStyle(.white, Color(hex: "#5E5CE6")).offset(x: 4, y: 4)
-                                    }
-                                }
-                            Text(r.ora.str ?? r.nome.t).font(.caption2).foregroundStyle(Color.secondarioLife).lineLimit(1).frame(width: 60)
-                        }
-                        .opacity(fatta ? 0.6 : 1)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 2)
-        }
-    }
-
-    // MARK: La giornata
+    // MARK: - 2. Unica Focus Card «Adesso» (Domus)
 
     @ViewBuilder
-    private func elencoAgenda(_ restano: [VoceAgenda], totale: Int) -> some View {
-        Elenco {
-            if restano.isEmpty {
-                Text(totale > 0 ? "Per oggi è tutto." : "Giornata libera.").font(.subheadline).foregroundStyle(Color.secondarioLife).frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            }
-            ForEach(Array(restano.prefix(8).enumerated()), id: \.element.id) { i, v in
-                if i > 0 { Divider().padding(.leading, 76) }
-                Button(action: v.apre) {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .trailing, spacing: 1) {
-                            Text(v.etichetta == "tutto" ? "tutto" : v.etichetta).font(.subheadline.weight(.semibold)).monospacedDigit()
-                            if let f = v.fine { Text(f).font(.caption).monospacedDigit().foregroundStyle(Color.secondarioLife) }
-                        }
-                        .frame(width: 46, alignment: .trailing)
-                        Capsule().fill(v.colore).frame(width: 4, height: 34)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(v.nome).font(.body.weight(i == 0 ? .semibold : .regular)).lineLimit(1)
-                            if let s = v.sotto, !s.isEmpty { Text(s).font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1) }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-            if restano.count > 8 {
-                Divider().padding(.leading, 76)
-                Button { cambiaScheda("calendario") } label: {
-                    Text("Altre \(restano.count - 8)").font(.subheadline.weight(.medium)).foregroundStyle(Color.accentoLife).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 76).padding(.vertical, 12)
-                }
-                .buttonStyle(.plain)
+    private func focusCard(
+        q: J,
+        sedutaAperta: J?,
+        regoleTr: J,
+        prossima: VoceAgenda?,
+        primoTask: J?,
+        oraMin: Int,
+        restano: Int
+    ) -> some View {
+        // Priorità 1: Urgenza / ritardo dal motore Life
+        if let v = q.prio.list.first, v.quando.str == "tardi" {
+            let m = Modulo.di(v.modulo.t)
+            let sotto = [v.dentro.str, v.nomeFascia.str].compactMap { $0 }.joined(separator: " · ")
+            domusFocus(
+                badge: "IN RITARDO",
+                icona: m?.icona ?? "bolt.fill",
+                colore: .pericoloLife,
+                titolo: v.nome.t,
+                sotto: sotto
+            ) {
+                azionePrio(v, m: m, colore: .pericoloLife)
             }
         }
-    }
-
-    // MARK: To do
-
-    private func elencoTodo(_ tasks: [J]) -> some View {
-        let ordinati = tasks.sorted(by: Azioni.ordina)
-        return Elenco {
-            if tasks.isEmpty {
-                Text("Tutto fatto.").font(.subheadline).foregroundStyle(Color.secondarioLife).frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            }
-            ForEach(Array(ordinati.prefix(6).enumerated()), id: \.element.id) { i, t in
-                if i > 0 { Divider().padding(.leading, 48) }
-                HStack(spacing: 12) {
-                    Casella(task: t, lato: 22)
-                    Text(t.title.t.isEmpty ? "Senza titolo" : t.title.t).font(.body).lineLimit(1)
-                    Spacer(minLength: 0)
-                    if let o = Azioni.ora(t) { Text(o).font(.subheadline).monospacedDigit().foregroundStyle(Color.secondarioLife) }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
-                .contentShape(Rectangle())
-                .onTapGesture { taskAperto = TaskAperto(task: t) }
-            }
-            if tasks.count > 6 {
-                Divider().padding(.leading, 48)
-                Button { cambiaScheda("oggi") } label: {
-                    Text("Altri \(tasks.count - 6)").font(.subheadline.weight(.medium)).foregroundStyle(Color.accentoLife).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 48).padding(.vertical, 12)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    // MARK: Le altre app
-
-    private struct RigaModulo {
-        let modulo: Modulo
-        let valore: String
-        let sotto: String
-        let colore: Color?
-    }
-
-    /// La seduta di oggi in cima alla Home, finché non è fatta: cosa, quando, e un tocco per partire.
-    @ViewBuilder
-    private func cartaAllenamento(_ tr: J) -> some View {
-        let sedute = tr.seduteOggi.list
-        let fatta: (J) -> Bool = { ["verde", "giallo", "arancione"].contains($0.conformita.stato.t) || $0.stato.t == "fatto" || $0.stato.t == "minima" }
-        if let s = sedute.first(where: { !fatta($0) }) {
+        // Priorità 2: Seduta di allenamento di oggi non ancora fatta
+        else if let s = sedutaAperta {
             let rosso = Color(hex: "#FF453A")
             let icona = s.tipo.t == "palestra" ? "dumbbell.fill" : s.tipo.t == "test" ? "stopwatch.fill" : "figure.run"
-            let ora = s.ora.str ?? ""
-            let quanto = [s.km.d > 0 ? String(format: "%.1f km", s.km.d).replacingOccurrences(of: ".", with: ",") : nil, s.minuti.d > 0 ? "\(Int(s.minuti.d))'" : nil].compactMap { $0 }.joined(separator: " · ")
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Image(systemName: icona).font(.subheadline.weight(.semibold)).foregroundStyle(rosso)
-                    Text("ALLENAMENTO DI OGGI").font(.caption.weight(.bold)).foregroundStyle(rosso)
-                    Spacer()
-                    if !ora.isEmpty { Text(ora).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Color.secondarioLife) }
-                }
-                Text(s.titolo.t).font(.title2.weight(.bold)).lineLimit(2)
-                if !quanto.isEmpty || !s.sottotitolo.t.isEmpty {
-                    Text(quanto.isEmpty ? s.sottotitolo.t : quanto).font(.subheadline).foregroundStyle(Color.secondarioLife).lineLimit(2)
-                }
-                // Il coach interno: ieri saltata, sonno corto, dolore
-                ForEach(Array(Logica.s.chiama("allenamenti.regole.regoleOggi", argomenti: [.str(Tempo.oggi())]).avvisi.list.enumerated()), id: \.offset) { _, a in
-                    Label(a.t, systemImage: "exclamationmark.triangle.fill").font(.subheadline.weight(.medium)).foregroundStyle(Color(hex: "#FF9500"))
-                }
+            let oraStr = s.ora.str ?? ""
+            let quanto = [
+                s.km.d > 0 ? String(format: "%.1f km", s.km.d).replacingOccurrences(of: ".", with: ",") : nil,
+                s.minuti.d > 0 ? "\(Int(s.minuti.d))'" : nil,
+                !oraStr.isEmpty ? "alle \(oraStr)" : nil
+            ].compactMap { $0 }.joined(separator: " · ")
+            let avvisoCoach = regoleTr.avvisi.list.first?.str
+
+            domusFocus(
+                badge: "ALLENAMENTO DI OGGI",
+                icona: icona,
+                colore: rosso,
+                titolo: s.titolo.t,
+                sotto: quanto.isEmpty ? s.sottotitolo.t : quanto,
+                notaCoach: avvisoCoach
+            ) {
                 HStack(spacing: 10) {
                     Button { apriTraining() } label: {
-                        Label("Allenati", systemImage: "play.fill").font(.headline).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 46).background(rosso, in: Capsule())
+                        Label("Allenati", systemImage: "play.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(rosso, in: Capsule())
                     }
                     .buttonStyle(.plain)
+
                     if !s.versioneMinima.isNull {
                         Button { apriTraining() } label: {
-                            Text("Minima \(s.versioneMinima.minuti.int.map { "\($0)'" } ?? "")").font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(height: 46).background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                            Text("Minima \(s.versioneMinima.minuti.int.map { "\($0)'" } ?? "")")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.primary)
+                                .padding(.horizontal, 16)
+                                .frame(height: 44)
+                                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(LinearGradient(colors: [rosso.opacity(0.18), Color.cartaLife], startPoint: .top, endPoint: .center), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        } else if let s = sedute.first {
-            Button { apriTraining() } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(Color.successoLife)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Allenamento fatto").font(.subheadline.weight(.semibold))
-                        Text(s.titolo.t).font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.terziarioLife)
+        }
+        // Priorità 3: Priorità attuale (non in ritardo)
+        else if let v = q.prio.list.first {
+            let m = Modulo.di(v.modulo.t)
+            let col = Color(hex: m?.colore ?? "#0A84FF")
+            let sotto = [v.dentro.str, v.nomeFascia.str].compactMap { $0 }.joined(separator: " · ")
+            domusFocus(
+                badge: "ADESSO",
+                icona: m?.icona ?? "sparkles",
+                colore: col,
+                titolo: v.nome.t,
+                sotto: sotto
+            ) {
+                azionePrio(v, m: m, colore: col)
+            }
+        }
+        // Priorità 4: Impegno di calendario imminente (entro 2 ore o in corso)
+        else if let p = prossima, p.etichetta.contains(":"), p.quando - oraMin > -60, p.quando - oraMin <= 120 {
+            let fra = p.quando - oraMin
+            let badge = fra <= 0 ? "IN CORSO" : fra < 60 ? "TRA \(fra) MIN" : "ALLE \(p.etichetta)"
+            domusFocus(
+                badge: badge,
+                icona: "calendar",
+                colore: p.colore,
+                titolo: p.nome,
+                sotto: p.sotto ?? ""
+            ) {
+                Button(action: p.apre) {
+                    Label("Apri in Calendario", systemImage: "arrow.up.right")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(p.colore, in: Capsule())
                 }
-                .padding(14)
-                .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .buttonStyle(.plain)
+            }
+        }
+        // Priorità 5: Primo task di oggi
+        else if let t = primoTask {
+            domusFocus(
+                badge: "PROSSIMO TASK",
+                icona: "checkmark.circle.fill",
+                colore: .successoLife,
+                titolo: t.title.t.isEmpty ? "Senza titolo" : t.title.t,
+                sotto: Azioni.ora(t).map { "Previsto per le \($0)" } ?? "Da chiudere oggi"
+            ) {
+                HStack(spacing: 10) {
+                    Button {
+                        tocco()
+                        Azioni.completa(t)
+                    } label: {
+                        Label("Segna fatto", systemImage: "checkmark")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(Color.successoLife, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    Button { taskAperto = TaskAperto(task: t) } label: {
+                        Text("Dettagli")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 16)
+                            .frame(height: 44)
+                            .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        // Stato zen: tutto in ordine
+        else {
+            domusFocus(
+                badge: "TUTTO IN ORDINE",
+                icona: "sun.max.fill",
+                colore: .successoLife,
+                titolo: restano == 0 ? "Nessuna urgenza adesso" : "Momento libero",
+                sotto: restano == 0 ? "Hai spazio per ricaricare le energie." : "Il prossimo impegno arriva più avanti."
+            ) {
+                EmptyView()
+            }
+        }
+    }
+
+    private func domusFocus<A: View>(
+        badge: String,
+        icona: String,
+        colore: Color,
+        titolo: String,
+        sotto: String,
+        notaCoach: String? = nil,
+        @ViewBuilder azioni: () -> A
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: icona)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 26, height: 26)
+                    .background(colore.gradient, in: Circle())
+                Text(badge)
+                    .font(.caption2.weight(.bold))
+                    .tracking(0.8)
+                    .foregroundStyle(colore)
+                Spacer()
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(titolo)
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(2)
+                if !sotto.isEmpty {
+                    Text(sotto)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.secondarioLife)
+                        .lineLimit(2)
+                }
+            }
+
+            if let notaCoach, !notaCoach.isEmpty {
+                Label(notaCoach, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color(hex: "#FF9500"))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color(hex: "#FF9500").opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
+            azioni()
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            LinearGradient(
+                colors: [colore.opacity(0.18), Color.cartaLife.opacity(0.92)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 26, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .strokeBorder(colore.opacity(0.24), lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
+    private func azionePrio(_ v: J, m: Modulo?, colore: Color) -> some View {
+        if v.habitId.vero {
+            Button {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                logica.chiama("home.fai", v)
+            } label: {
+                Label("Segna fatta", systemImage: "checkmark")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(colore, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        } else if v.apre.vero, let m {
+            Button { apriModulo(m) } label: {
+                Label(v.apre.t.contains("/inizia") ? "Avvia" : "Apri \(m.nome)", systemImage: "arrow.up.right")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(colore, in: Capsule())
             }
             .buttonStyle(.plain)
         }
     }
 
-    private func apriTraining() {
-        tocco()
-        Instradatore.s.schedaIniziale = "oggi"
-        if let m = Modulo.di("allenamenti") { apriModulo(m) }
-    }
+    // MARK: - 3. Pulse di oggi (Griglia 2×2 stile Domus)
 
-    private func righeModuli(tra: J, mob: J, rnk: J) -> [RigaModulo] {
-        var r: [RigaModulo] = []
-        if let m = Modulo.di("allenamenti") {
-            // Training: la costanza della settimana (l'obiettivo è l'85% delle sedute)
-            let a = logica.chiama("allenamenti.coach.quadroV2", .str(Tempo.oggi()), .n(0)).aderenza
-            let tot = a.totali.int ?? 0
-            r.append(RigaModulo(modulo: m, valore: tot > 0 ? "\(a.perc.int ?? 0)%" : "—", sotto: tot > 0 ? "\(a.fatte.int ?? 0) di \(tot) sedute questa settimana" : "Nessun piano questa settimana", colore: tot > 0 && (a.perc.int ?? 0) >= 85 ? .successoLife : nil))
-        }
-        // (la mobilità è dentro Training: niente riga sua)
-        if let m = Modulo.di("rank") {
-            if let o = rnk.ontrack.list.first {
-                r.append(RigaModulo(modulo: m, valore: o.titolo.t, sotto: [o.quando.t, o.riga.t].filter { !$0.isEmpty }.joined(separator: " · "), colore: Color(hex: o.colore.t)))
-            } else if !rnk.isNull {
-                r.append(RigaModulo(modulo: m, valore: rnk.valore.t, sotto: [rnk.prova.t, rnk.dettaglio.t].filter { !$0.isEmpty }.joined(separator: " · "), colore: rnk.urgente.vero ? .pericoloLife : nil))
+    private func pulseOggi(
+        fin: J,
+        pastoB: J,
+        pastoG: J,
+        gettoni: [J],
+        fatteAbi: Int,
+        tr: J,
+        sedutaAperta: J?,
+        sedutaFatta: J?
+    ) -> some View {
+        let kcal = Int(pastoG.totale.kcal.d)
+        let kcalObj = pastoB.kcal.int ?? 0
+        let ad = tr.aderenza
+        let adTot = ad.totali.int ?? 0
+        let adPerc = ad.perc.int ?? 0
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Oggi a colpo d'occhio")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color.secondarioLife)
+                .padding(.horizontal, 4)
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                // 1. Budget oggi
+                tileDomus(
+                    titolo: "Budget",
+                    icona: "eurosign.circle.fill",
+                    colore: Color(hex: "#FF9500"),
+                    apri: { Modulo.di("finanze").map(apriModulo) }
+                ) {
+                    Text(fin.isNull ? "—" : (fin.oggiPuoi.str ?? fin.valore.str ?? "—"))
+                        .font(.title2.weight(.bold)).monospacedDigit()
+                        .foregroundStyle(fin.oggiMale.vero ? Color.pericoloLife : Color.primary)
+                        .lineLimit(1).minimumScaleFactor(0.65)
+                    Text(fin.oggiMale.vero ? "oltre la soglia" : "disponibili oggi")
+                        .font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1)
+                }
+
+                // 2. Energia & Pasti
+                tileDomus(
+                    titolo: "Pasti",
+                    icona: "fork.knife",
+                    colore: Color(hex: "#FF2D55"),
+                    apri: { Modulo.di("pasti").map(apriModulo) }
+                ) {
+                    HStack(spacing: 8) {
+                        Anello(valore: kcalObj > 0 ? Double(kcal) / Double(kcalObj) : 0, misura: 28, spessore: 4, colore: Color(hex: "#FF2D55"))
+                        Text("\(kcal)")
+                            .font(.title2.weight(.bold)).monospacedDigit()
+                            .lineLimit(1).minimumScaleFactor(0.65)
+                    }
+                    Text(kcalObj > 0 ? "su \(kcalObj) kcal" : "kcal oggi")
+                        .font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1)
+                }
+
+                // 3. Abitudini
+                tileDomus(
+                    titolo: "Abitudini",
+                    icona: "checkmark.seal.fill",
+                    colore: Color(hex: "#5E5CE6"),
+                    apri: { Modulo.di("abitudini").map(apriModulo) }
+                ) {
+                    HStack(spacing: 8) {
+                        Anello(valore: gettoni.isEmpty ? 0 : Double(fatteAbi) / Double(gettoni.count), misura: 28, spessore: 4, colore: Color(hex: "#5E5CE6"))
+                        (Text("\(fatteAbi)").font(.title2.weight(.bold)).monospacedDigit()
+                         + Text("/\(gettoni.count)").font(.subheadline.weight(.medium)).foregroundColor(Color.secondarioLife))
+                    }
+                    Text(gettoni.isEmpty ? "nessuna oggi" : fatteAbi == gettoni.count ? "tutte chiuse ✓" : "\(gettoni.count - fatteAbi) da chiudere")
+                        .font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1)
+                }
+
+                // 4. Training
+                tileDomus(
+                    titolo: "Training",
+                    icona: "figure.run",
+                    colore: Color(hex: "#FF453A"),
+                    apri: { apriTraining() }
+                ) {
+                    if sedutaFatta != nil {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.successoLife).font(.title3)
+                            Text("Fatto").font(.title2.weight(.bold))
+                        }
+                        Text(adTot > 0 ? "Settimana \(adPerc)%" : (sedutaFatta?.titolo.t ?? "Completato"))
+                            .font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1)
+                    } else {
+                        Text(adTot > 0 ? "\(adPerc)%" : (sedutaAperta != nil ? "Oggi" : "Riposo"))
+                            .font(.title2.weight(.bold)).monospacedDigit()
+                            .foregroundStyle(adTot > 0 && adPerc >= 85 ? Color.successoLife : Color.primary)
+                            .lineLimit(1)
+                        Text(adTot > 0 ? "\(ad.fatte.int ?? 0)/\(adTot) sedute sett." : (sedutaAperta?.titolo.t ?? "Giorno libero"))
+                            .font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1)
+                    }
+                }
             }
         }
-        return r
     }
 
-    private func rigaModulo(_ r: RigaModulo) -> some View {
-        Button { apriModulo(r.modulo) } label: {
-            HStack(spacing: 14) {
-                simbolo(r.modulo.icona, Color(hex: r.modulo.colore))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(r.modulo.nome).font(.body)
-                    if !r.sotto.isEmpty { Text(r.sotto).font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1) }
+    private func tileDomus<C: View>(
+        titolo: String,
+        icona: String,
+        colore: Color,
+        apri: @escaping () -> Void,
+        @ViewBuilder contenuto: () -> C
+    ) -> some View {
+        Button {
+            tocco()
+            apri()
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 7) {
+                    Image(systemName: icona)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(colore)
+                        .frame(width: 24, height: 24)
+                        .background(colore.opacity(0.14), in: Circle())
+                    Text(titolo)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.secondarioLife)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color.terziarioLife)
                 }
-                Spacer(minLength: 8)
-                Text(r.valore.isEmpty ? "—" : r.valore).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(r.colore ?? Color.secondarioLife).lineLimit(1)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.terziarioLife)
+                VStack(alignment: .leading, spacing: 3) {
+                    contenuto()
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+            .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(Color.lineaLife.opacity(0.18), lineWidth: 0.5)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Pillola Rank (discreta, solo se ha qualcosa da dire)
+
+    @ViewBuilder
+    private func pillolaRank(_ rnk: J) -> some View {
+        if let m = Modulo.di("rank"), !rnk.isNull {
+            let on = rnk.ontrack.list.first
+            let valore = on?.titolo.t ?? rnk.valore.t
+            let sotto = on != nil
+                ? [on!.quando.t, on!.riga.t].filter { !$0.isEmpty }.joined(separator: " · ")
+                : [rnk.prova.t, rnk.dettaglio.t].filter { !$0.isEmpty }.joined(separator: " · ")
+            let col: Color = on != nil ? Color(hex: on!.colore.t) : (rnk.urgente.vero ? .pericoloLife : Color(hex: m.colore))
+
+            if !valore.isEmpty || !sotto.isEmpty {
+                Button {
+                    tocco()
+                    apriModulo(m)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: m.icona)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color(hex: m.colore))
+                            .frame(width: 34, height: 34)
+                            .background(Color(hex: m.colore).opacity(0.15), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Rank").font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
+                            if !sotto.isEmpty {
+                                Text(sotto).font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        if !valore.isEmpty {
+                            Text(valore)
+                                .font(.caption.weight(.bold)).monospacedDigit()
+                                .foregroundStyle(col)
+                                .padding(.horizontal, 9).padding(.vertical, 4)
+                                .background(col.opacity(0.14), in: Capsule())
+                        }
+                        Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(Color.terziarioLife)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - 4. Unico blocco «Prossimi passi» (Prossimi · To do · Abitudini)
+
+    private func bloccoProssimiPassi(
+        restano: [VoceAgenda],
+        totaleAgenda: Int,
+        tasks: [J],
+        abiRimaste: [J],
+        totaleAbi: Int
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Selettore compatto a pillole
+            HStack(spacing: 6) {
+                ForEach(FiltroPassi.allCases, id: \.self) { f in
+                    let attiva = filtroPassi == f
+                    let badge = f == .prossimi ? restano.count : f == .todo ? tasks.count : abiRimaste.count
+                    Button {
+                        tocco()
+                        withAnimation(.snappy(duration: 0.22)) { filtroPassi = f }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(f.rawValue).font(.footnote.weight(attiva ? .semibold : .medium))
+                            if badge > 0 {
+                                Text("\(badge)")
+                                    .font(.caption2.weight(.bold)).monospacedDigit()
+                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .background(attiva ? Color.white.opacity(0.24) : Color(uiColor: .tertiarySystemFill), in: Capsule())
+                            }
+                        }
+                        .foregroundStyle(attiva ? .white : Color.secondarioLife)
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .background(attiva ? Color.accentoLife : Color.cartaLife, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer(minLength: 0)
+            }
+
+            // Contenuto unico, massimo 4 voci per mantenere calma e chiarezza
+            VStack(spacing: 0) {
+                switch filtroPassi {
+                case .prossimi:
+                    if restano.isEmpty {
+                        rigaVuota(totaleAgenda > 0 ? "Hai chiuso tutto per oggi." : "Nessun impegno in calendario.")
+                    } else {
+                        ForEach(Array(restano.prefix(4).enumerated()), id: \.element.id) { i, v in
+                            if i > 0 { Divider().padding(.leading, 68) }
+                            Button(action: v.apre) {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .trailing, spacing: 1) {
+                                        Text(v.etichetta == "tutto" ? "tutto" : v.etichetta)
+                                            .font(.footnote.weight(.semibold)).monospacedDigit()
+                                        if let f = v.fine {
+                                            Text(f).font(.caption2).monospacedDigit().foregroundStyle(Color.secondarioLife)
+                                        }
+                                    }
+                                    .frame(width: 42, alignment: .trailing)
+                                    Capsule().fill(v.colore).frame(width: 3.5, height: 30)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(v.nome).font(.subheadline.weight(i == 0 ? .semibold : .regular)).lineLimit(1)
+                                        if let s = v.sotto, !s.isEmpty {
+                                            Text(s).font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Divider().padding(.leading, 14)
+                        piedeApri(restano.count > 4 ? "Vedi altri \(restano.count - 4) in Calendario" : "Apri Calendario") {
+                            cambiaScheda("calendario")
+                        }
+                    }
+
+                case .todo:
+                    if tasks.isEmpty {
+                        rigaVuota("Nessun task rimasto per oggi.")
+                    } else {
+                        ForEach(Array(tasks.prefix(4).enumerated()), id: \.element.id) { i, t in
+                            if i > 0 { Divider().padding(.leading, 48) }
+                            HStack(spacing: 12) {
+                                Casella(task: t, lato: 22)
+                                Text(t.title.t.isEmpty ? "Senza titolo" : t.title.t)
+                                    .font(.subheadline).lineLimit(1)
+                                Spacer(minLength: 0)
+                                if let o = Azioni.ora(t) {
+                                    Text(o).font(.caption).monospacedDigit().foregroundStyle(Color.secondarioLife)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .contentShape(Rectangle())
+                            .onTapGesture { taskAperto = TaskAperto(task: t) }
+                        }
+                        Divider().padding(.leading, 14)
+                        piedeApri(tasks.count > 4 ? "Vedi tutti i \(tasks.count) task" : "Apri To do") {
+                            cambiaScheda("oggi")
+                        }
+                    }
+
+                case .abitudini:
+                    if abiRimaste.isEmpty {
+                        rigaVuota(totaleAbi > 0 ? "Tutte le abitudini di oggi sono chiuse ✓" : "Nessuna abitudine oggi.")
+                    } else {
+                        ForEach(Array(abiRimaste.prefix(5).enumerated()), id: \.offset) { i, r in
+                            if i > 0 { Divider().padding(.leading, 52) }
+                            Button {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                var v = r
+                                v["modulo"] = "abitudini"
+                                logica.chiama("home.fai", v)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Text(r.emoji.str ?? "⭐️")
+                                        .font(.title3)
+                                        .frame(width: 30)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(r.nome.t).font(.subheadline.weight(.medium)).foregroundStyle(Color.primary).lineLimit(1)
+                                        if let o = r.ora.str, !o.isEmpty {
+                                            Text(o).font(.caption).monospacedDigit().foregroundStyle(Color.secondarioLife)
+                                        }
+                                    }
+                                    Spacer(minLength: 8)
+                                    Text("Fatta")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Color(hex: "#5E5CE6"))
+                                        .padding(.horizontal, 10).padding(.vertical, 5)
+                                        .background(Color(hex: "#5E5CE6").opacity(0.14), in: Capsule())
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Divider().padding(.leading, 14)
+                        piedeApri("Apri Abitudini") { Modulo.di("abitudini").map(apriModulo) }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+    }
+
+    private func rigaVuota(_ testo: String) -> some View {
+        Text(testo)
+            .font(.subheadline)
+            .foregroundStyle(Color.secondarioLife)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+    }
+
+    private func piedeApri(_ testo: String, azione: @escaping () -> Void) -> some View {
+        Button {
+            tocco()
+            azione()
+        } label: {
+            HStack {
+                Text(testo).font(.footnote.weight(.semibold)).foregroundStyle(Color.accentoLife)
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(Color.accentoLife)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func apriTraining() {
+        tocco()
+        Instradatore.s.schedaIniziale = "oggi"
+        if let m = Modulo.di("allenamenti") { apriModulo(m) }
     }
 }
