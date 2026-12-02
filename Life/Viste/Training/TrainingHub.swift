@@ -111,11 +111,12 @@ struct TrainingHubView: View {
     @State private var sincronizzo = false
     @State private var invioGarmin: String?
     @State private var avviata: String?
+    @AppStorage("training.piano") private var vistaPiano = "settimana"
     @State private var feedbackPer: IdTesto?
 
     private var titolo: String {
         switch scheda {
-        case "corsa", "settimana": return "Settimana"
+        case "piano", "corsa", "settimana": return vistaPiano == "progressi" ? "Progressi" : "Settimana"
         case "palestra": return "Palestra"
         case "progressi": return "Progressi"
         default: return "Oggi"
@@ -127,15 +128,20 @@ struct TrainingHubView: View {
         let q = tra("coach.quadroV2", .str(Tempo.oggi()), .n(offsetSettimana))
         return Pagina {
             switch scheda {
-            case "corsa", "settimana":
-                VistaSettimanaCoach(offset: $offsetSettimana, apri: { s in dettaglio = SedutaDettaglio(s: s) }, foglio: { foglio = $0 })
-                vistaCorsa(q)
+            case "piano", "corsa", "settimana":
+                if vistaPiano == "progressi" {
+                    vistaProgressi(q)
+                } else {
+                    VistaSettimanaCoach(offset: $offsetSettimana, apri: { s in dettaglio = SedutaDettaglio(s: s) }, foglio: { foglio = $0 })
+                }
             case "palestra": vistaPalestra(q)
             case "progressi": vistaProgressi(q)
             default: vistaOggi(q)
             }
         }
         .navigationTitle(titolo)
+        .modifier(MenuTitoloPiano(attivo: ["piano", "corsa", "settimana"].contains(scheda), scelta: $vistaPiano))
+        .animation(.snappy, value: vistaPiano)
         .toolbar { barra }
         .fullScreenCover(item: $playerCorsa, onDismiss: chiediFeedback) { p in
             PlayerCorsa(seduta: p.s, minima: p.minima) { tipo in playerMobilita = IdTesto(id: tipo) }
@@ -182,39 +188,39 @@ struct TrainingHubView: View {
     @ToolbarContentBuilder
     private var barra: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
-            if scheda == "corsa" || scheda == "settimana" {
-                Button { sincronizza() } label: {
-                    if sincronizzo { ProgressView() } else { Image(systemName: "arrow.triangle.2.circlepath") }
-                }
-                .accessibilityLabel("Scarica le corse dall'orologio")
-                Button { builder = BuilderAperto(s: nil, data: Tempo.oggi()) } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("Nuova corsa")
-            }
             if scheda == "palestra" {
                 Menu {
+                    Button { playerPalestra = PalestraAperta(s: nil, titolo: "Allenamento", minima: false) } label: { Label("Allenamento libero", systemImage: "play") }
+                    Button { routine = RoutineAperta(r: nil) } label: { Label("Nuova routine", systemImage: "list.bullet.rectangle") }
+                    Divider()
                     Button { foglio = "libreria" } label: { Label("Esercizi", systemImage: "books.vertical") }
                     Button { foglio = "strumenti" } label: { Label("Dischi, 1RM e riscaldamento", systemImage: "scalemass") }
-                } label: { Image(systemName: "wrench.and.screwdriver") }
-                Button { routine = RoutineAperta(r: nil) } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("Nuova routine")
+                } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("Nuovo")
             }
             Menu {
-                Section("Coach") {
-                    Button { foglio = "importa" } label: { Label("Importa il piano da Claude", systemImage: "square.and.arrow.down") }
-                    Button {
-                        UIPasteboard.general.string = tra("coach.esportaRiepilogoCoach").t
-                        avviso("Report della settimana copiato: incollalo a Claude")
-                    } label: { Label("Copia il report per Claude", systemImage: "doc.on.doc") }
-                    Button { foglio = "checkin" } label: { Label("Check-in della settimana", systemImage: "heart.text.square") }
-                    Button { foglio = "registro" } label: { Label("Note e modifiche del coach", systemImage: "clock.arrow.circlepath") }
+                Section {
+                    Button { foglio = "checkin" } label: { Label("Check-in", systemImage: "heart.text.square") }
+                    Button { foglio = "test" } label: { Label("Registra un test", systemImage: "stopwatch") }
                 }
                 Section {
-                    Button { foglio = "test" } label: { Label("Registra un test", systemImage: "stopwatch") }
-                    Button { foglio = "garmin" } label: { Label("Garmin e Intervals.icu", systemImage: "applewatch") }
-                    Button { foglio = "impostazioni" } label: { Label("Zone e impostazioni", systemImage: "gearshape") }
+                    Menu {
+                        Button { foglio = "registro" } label: { Label("Note e modifiche", systemImage: "clock.arrow.circlepath") }
+                        Button { foglio = "importa" } label: { Label("Importa un piano", systemImage: "square.and.arrow.down") }
+                        Button {
+                            UIPasteboard.general.string = tra("coach.esportaRiepilogoCoach").t
+                            avviso("Report copiato: incollalo a Claude")
+                        } label: { Label("Copia il report", systemImage: "doc.on.doc") }
+                    } label: { Label("Coach", systemImage: "sparkles") }
+                    Menu {
+                        Button { sincronizza() } label: { Label("Scarica le corse", systemImage: "arrow.down.circle") }
+                        Button { builder = BuilderAperto(s: nil, data: Tempo.oggi()) } label: { Label("Nuova corsa nel piano", systemImage: "plus") }
+                        Button { foglio = "garmin" } label: { Label("Garmin e Intervals.icu", systemImage: "gearshape") }
+                    } label: { Label("Orologio", systemImage: "applewatch") }
                 }
-            } label: { Image(systemName: "sparkles") }
-                .accessibilityLabel("Coach")
+                Button { foglio = "impostazioni" } label: { Label("Impostazioni", systemImage: "gearshape") }
+            } label: { Image(systemName: "ellipsis") }
+                .accessibilityLabel("Altro")
         }
     }
 
@@ -231,18 +237,62 @@ struct TrainingHubView: View {
         } else {
             ForEach(sedute, id: \.id) { s in schedaSeduta(s) }
         }
-
-        settimanaCompatta(q)
-
-        if let t = prossimoTest() {
-            riga(icona: "stopwatch.fill", colore: Disciplina.test, titolo: "Prossimo test: \(t.titolo.t)", sotto: "\(giornoBreve(t.data.t))\(t.ora.str.map { " · \($0)" } ?? "")") { dettaglio = SedutaDettaglio(s: t) }
-        }
-
-        let domenica = Tempo.giornoSettimana(Tempo.oggi()) == 0
+        coachDiOggi()
+        if !sedute.isEmpty, !q.prossima.isNull { prossima(q.prossima) }
         let ultimo = q.ultimoCheckin.data.str ?? ""
-        if domenica || ultimo.isEmpty || Tempo.giorniTra(ultimo, Tempo.oggi()) > 7 {
-            riga(icona: "heart.text.square.fill", colore: Disciplina.accento, titolo: "Check-in della settimana", sotto: "Sonno, fatica, dolore, peso e vita: un minuto, il coach lo legge") { foglio = "checkin" }
+        if Tempo.giornoSettimana(Tempo.oggi()) == 0, ultimo < Tempo.piuGiorni(Tempo.oggi(), -2) {
+            riga(icona: "heart.text.square.fill", colore: Disciplina.accento, titolo: "Check-in", sotto: "Sonno, peso, vita: un minuto") { foglio = "checkin" }
         }
+    }
+
+    /// Il coach parla solo quando serve: ieri saltata, sonno corto, dolore. Con le proposte a un tocco.
+    @ViewBuilder
+    private func coachDiOggi() -> some View {
+        let r = tra("regole.regoleOggi", .str(Tempo.oggi()))
+        let avvisi = r.avvisi.list
+        if !avvisi.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(avvisi.enumerated()), id: \.offset) { _, a in
+                    Label(a.t, systemImage: "exclamationmark.bubble.fill").font(.subheadline.weight(.medium))
+                }
+                ForEach(Array(r.proposte.list.enumerated()), id: \.offset) { _, p in
+                    Button {
+                        tocco()
+                        if p.tipo.t == "scambia" { tra("regole.scambiaSedute", p.a, p.b) } else { tra("regole.inCyclette", p.a) }
+                        Notifiche.s.riprogramma()
+                    } label: {
+                        Text(p.testo.t).font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity).frame(height: 40)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(Color(hex: "#FF9500"))
+                }
+            }
+            .foregroundStyle(Color.primary)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(hex: "#FF9500").opacity(0.14), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        }
+    }
+
+    /// La prossima seduta, in una riga.
+    private func prossima(_ p: J) -> some View {
+        let cat = tra("regole.categoria", p)
+        let quando = p.data.t == Tempo.piuGiorni(Tempo.oggi(), 1) ? "Domani" : giornoBreve(p.data.t).capitalized
+        return Button { dettaglio = SedutaDettaglio(s: p) } label: {
+            HStack(spacing: 12) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous).fill(coloreCategoria(cat)).frame(width: 4, height: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(quando).font(.caption.weight(.semibold)).foregroundStyle(Color.secondarioLife)
+                    Text(p.titolo.t).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.terziarioLife)
+            }
+            .padding(14)
+            .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     /// L'allenamento lasciato a metà (in pausa, o l'app si era chiusa): si riprende da dove eri.
@@ -302,7 +352,8 @@ struct TrainingHubView: View {
 
     /// La seduta di oggi: cosa, quanto, e il pulsante grande per partire.
     private func schedaSeduta(_ s: J) -> some View {
-        let d = Disciplina.di(s.tipo.t)
+        let cat = tra("regole.categoria", s)
+        let d = (nome: cat.nome.t, icona: Disciplina.di(s.tipo.t).icona, colore: coloreCategoria(cat) == Color(hex: "#FFD60A") ? Color(hex: "#FF9F0A") : coloreCategoria(cat))
         let c = s.conformita
         let fatta = ["verde", "giallo", "arancione"].contains(c.stato.t) || s.stato.t == "fatto" || s.stato.t == "minima"
         return VStack(alignment: .leading, spacing: 14) {
@@ -314,7 +365,7 @@ struct TrainingHubView: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(s.titolo.t).font(.title2.weight(.bold))
-                if let st = s.sottotitolo.str, !st.isEmpty { Text(st).font(.subheadline).foregroundStyle(Color.secondarioLife) }
+                if let st = (s.perche.str ?? s.sottotitolo.str), !st.isEmpty { Text(st).font(.subheadline).foregroundStyle(Color.secondarioLife).lineLimit(2) }
             }
             HStack(spacing: 18) {
                 if s.km.d > 0 { dato(km(s.km.d), "distanza") }
@@ -442,8 +493,6 @@ struct TrainingHubView: View {
 
     @ViewBuilder
     private func vistaCorsa(_ q: J) -> some View {
-        obiettivo5000(q)
-
         ritmi(q)
 
         let corse = Array(tra("dati.corseVive").list.suffix(6).reversed())
@@ -633,15 +682,13 @@ struct TrainingHubView: View {
             .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
 
-        CartaRecuperoMuscoli(recupero: q.recupero.list)
-
         let log = q.palestraLog.list
         Sezione("Storico") {
             VStack(spacing: 0) {
                 if log.isEmpty {
                     Text("Ancora nessun allenamento. Lo storico di Hevy si importa da Impostazioni.").font(.subheadline).foregroundStyle(Color.secondarioLife).frame(maxWidth: .infinity, alignment: .leading).padding(16)
                 }
-                ForEach(Array(log.prefix(10).enumerated()), id: \.offset) { i, l in
+                ForEach(Array(log.prefix(5).enumerated()), id: \.offset) { i, l in
                     if i > 0 { Divider().padding(.leading, 16) }
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -659,6 +706,8 @@ struct TrainingHubView: View {
             }
             .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
+
+        CartaRecuperoMuscoli(recupero: q.recupero.list)
     }
 
     // MARK: - PROGRESSI: sono in linea per il sotto 20?
@@ -739,16 +788,7 @@ struct TrainingHubView: View {
             RigaValore(etichetta: "Volume palestra", valore: "\(Int(q.volumeTotaleStorico.d)) kg")
         }
 
-        Sezione("Coach") {
-            VStack(spacing: 10) {
-                riga(icona: "doc.on.doc.fill", colore: Disciplina.corsa, titolo: "Copia il report per Claude", sotto: "Fatto contro previsto, carichi, sonno, dolore, peso") {
-                    UIPasteboard.general.string = tra("coach.esportaRiepilogoCoach").t
-                    avviso("Report copiato: incollalo a Claude")
-                }
-                riga(icona: "square.and.arrow.down.fill", colore: Disciplina.accento, titolo: "Importa il piano da Claude", sotto: "Le sedute della settimana dopo, pronte su telefono e orologio") { foglio = "importa" }
-                riga(icona: "stopwatch.fill", colore: Disciplina.test, titolo: "Registra un test", sotto: "3000 o 5000: i ritmi si aggiornano da soli") { foglio = "test" }
-            }
-        }
+        vistaCorsa(q)
     }
 
     private func cifra(_ etichetta: String, _ valore: String, _ colore: Color, sotto: String? = nil) -> some View {
@@ -936,6 +976,24 @@ struct GraficoLinee: View {
                 }
                 ctx.stroke(linea, with: .color(colore), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
             }
+        }
+    }
+}
+
+/// Settimana o Progressi: si sceglie toccando il titolo, come nelle app di Apple.
+private struct MenuTitoloPiano: ViewModifier {
+    let attivo: Bool
+    @Binding var scelta: String
+    func body(content: Content) -> some View {
+        if attivo {
+            content.toolbarTitleMenu {
+                Picker("Vista", selection: $scelta) {
+                    Label("Settimana", systemImage: "calendar").tag("settimana")
+                    Label("Progressi", systemImage: "chart.line.uptrend.xyaxis").tag("progressi")
+                }
+            }
+        } else {
+            content
         }
     }
 }

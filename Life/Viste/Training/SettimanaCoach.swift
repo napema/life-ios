@@ -60,7 +60,6 @@ struct VistaSettimanaCoach: View {
         VStack(alignment: .leading, spacing: 14) {
             navigazione(w)
             intestazione(w)
-            if offset == 0 { oggi() }
             VStack(spacing: 0) {
                 ForEach(Array(w.giorni.list.enumerated()), id: \.offset) { i, g in
                     if i > 0 { Divider().padding(.leading, 58) }
@@ -68,7 +67,6 @@ struct VistaSettimanaCoach: View {
                 }
             }
             .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            legenda
         }
     }
 
