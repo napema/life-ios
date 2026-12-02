@@ -281,7 +281,7 @@ struct Home: View {
         oraMin: Int
     ) -> some View {
         let frase = fraseCoach(prio: prio, sedutaAperta: sedutaAperta, sedutaFatta: sedutaFatta, restano: restano, tasks: tasks, abiRimaste: abiRimaste, oraMin: oraMin)
-        let perc = Int((min(1, max(0, progresso)) * 100).rounded())
+        let perc = Int((Swift.min(1, Swift.max(0, progresso)) * 100).rounded())
         return HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("IL TUO FOCUS")
