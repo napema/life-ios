@@ -91,6 +91,16 @@ struct MenuEvento: View {
         if !e.location.t.isEmpty {
             Button { UIPasteboard.general.string = e.location.t } label: { Label("Copia il luogo", systemImage: "mappin.and.ellipse") }
         }
+        if let seduta = e.seduta_id.str, let g = Tempo.dataRoma(e.start_at.str) {
+            Button {
+                Logica.s.chiama("allenamenti.regole.spostaSeduta", .str(seduta), .str(Tempo.piuGiorni(g, 1)), nil, .str("calendario"))
+                GarminBridge.inviaSubito(seduta)
+            } label: { Label("Un giorno dopo", systemImage: "sunrise") }
+            Button {
+                Logica.s.chiama("allenamenti.regole.spostaSeduta", .str(seduta), .str(Tempo.piuGiorni(g, -1)), nil, .str("calendario"))
+                GarminBridge.inviaSubito(seduta)
+            } label: { Label("Un giorno prima", systemImage: "sunset") }
+        }
         if let id = proprio {
             Button { Azioni.duplicaEvento(id) } label: { Label("Duplica", systemImage: "plus.square.on.square") }
             if singolo {
@@ -108,6 +118,16 @@ struct DettaglioEvento: View {
     @Environment(\.dismiss) private var chiudi
 
     var body: some View {
+        // Una seduta del Training si apre con la sua scheda (passi, esercizi, Inizia, Garmin)
+        if let seduta = evento.seduta_id.str {
+            SchedaSedutaDaFuori(id: seduta)
+        } else {
+            dettaglio
+        }
+    }
+
+    @ViewBuilder
+    private var dettaglio: some View {
         let sorgente = Azioni.sorgenti.first { $0.id == evento.subscription_id.t }
         let proprio = !evento.own_event_id.isNull
         let ripetuto = proprio && evento.id.t.contains("@")

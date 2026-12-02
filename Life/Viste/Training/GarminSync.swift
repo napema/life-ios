@@ -121,6 +121,17 @@ enum GarminBridge {
         }
     }
 
+    /// Una seduta appena spostata (dal calendario): se è nei prossimi 7 giorni va subito sull'orologio.
+    @MainActor
+    static func inviaSubito(_ id: String) {
+        let cred = tra("coach.credenzialiGarmin")
+        guard !cred.athleteId.t.isEmpty, !cred.apiKey.t.isEmpty else { return }
+        let s = tra("regole.seduta", .str(id))
+        let oggi = Tempo.oggi()
+        guard !s.isNull, s.tipo.t != "palestra", !s.passi.list.isEmpty, s.data.t >= oggi, s.data.t <= Tempo.piuGiorni(oggi, 7) else { return }
+        Task { _ = await inviaSeduta(s) }
+    }
+
     /// Scarica le corse da Garmin (usa Garmin Personal API se configurata, altrimenti Intervals.icu).
     static func sincronizzaCorse(giorni: Int = 21) async -> Esito {
         let cred = tra("coach.credenzialiGarmin")

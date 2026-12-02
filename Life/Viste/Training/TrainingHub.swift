@@ -144,6 +144,22 @@ struct TrainingHubView: View {
         .modifier(MenuTitoloPiano(attivo: ["piano", "corsa", "settimana"].contains(scheda), scelta: $vistaPiano))
         .animation(.snappy, value: vistaPiano)
         .toolbar { barra }
+        .onReceive(RichiestaTraining.s.$azione) { a in
+            // Dal calendario: Inizia, Modifica, file .FIT di una seduta
+            guard let a else { return }
+            RichiestaTraining.s.azione = nil
+            switch a {
+            case .avvia(let id, let minima):
+                let s = tra("regole.seduta", .str(id))
+                if !s.isNull { avvia(s, minima: minima) }
+            case .modifica(let id):
+                let s = tra("regole.seduta", .str(id))
+                if !s.isNull { builder = BuilderAperto(s: s, data: s.data.t) }
+            case .fit(let id):
+                let s = tra("regole.seduta", .str(id))
+                if !s.isNull { esportaFIT(s) }
+            }
+        }
         .fullScreenCover(item: $playerCorsa, onDismiss: chiediFeedback) { p in
             PlayerCorsa(seduta: p.s, minima: p.minima) { tipo in playerMobilita = IdTesto(id: tipo) }
         }

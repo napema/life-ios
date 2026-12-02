@@ -30,6 +30,7 @@ final class StatoCalendario: ObservableObject {
     }
 
     private var versioneDati = -1
+    private var versioneTraining = -1
     private var conPromemoria = true
     private var finestra: ClosedRange<String>?
     private var perGiorno: [String: [J]] = [:]
@@ -37,7 +38,8 @@ final class StatoCalendario: ObservableObject {
     private var pronti: [String: Giorno] = [:]
     private(set) var colori: [String: String] = [:]
 
-    func colore(_ e: J) -> String? { colori[e.subscription_id.t] }
+    /// Le sedute del Training hanno il colore della loro categoria; gli altri quello del calendario.
+    func colore(_ e: J) -> String? { e.colore.str ?? colori[e.subscription_id.t] }
 
     /// Tre mesi prima e dopo: il resto si carica quando ci arrivi.
     private func prepara(_ g: String) {
@@ -71,8 +73,9 @@ final class StatoCalendario: ObservableObject {
     }
 
     func giorno(_ g: String) -> Giorno {
-        if versioneDati != Archivio.s.versione || conPromemoria != Preferenze.s.promemoriaInCalendario {
+        if versioneDati != Archivio.s.versione || versioneTraining != Logica.s.versione || conPromemoria != Preferenze.s.promemoriaInCalendario {
             versioneDati = Archivio.s.versione
+            versioneTraining = Logica.s.versione
             conPromemoria = Preferenze.s.promemoriaInCalendario
             finestra = nil
         }
@@ -205,6 +208,7 @@ struct VistaCalendario: View {
     /// Ogni scheda della barra ha la sua vista: quelle nascoste non seguono le altre.
     let modo: String
     @ObservedObject private var archivio = Archivio.s
+    @ObservedObject private var logica = Logica.s
     @ObservedObject private var preferenze = Preferenze.s
     @ObservedObject private var stato = StatoCalendario.s
     @Namespace private var zoom
@@ -215,6 +219,7 @@ struct VistaCalendario: View {
 
     var body: some View {
         let _ = archivio.versione
+        let _ = logica.versione
         Group {
             if modo == "month" {
                 VistaMese(visibile: $visibile, apriEvento: { aperto = EventoAperto(evento: $0) }, apriTask: { taskAperto = TaskAperto(task: $0) })
@@ -530,9 +535,9 @@ private struct ColonnaGiorno: View {
     }
 }
 
-/// Si può spostare col dito: un evento tuo, non ricorrente, dentro una sola giornata.
+/// Si può spostare col dito: un evento tuo, non ricorrente, dentro una sola giornata; o una seduta del Training.
 private func eventoSpostabile(_ e: J) -> Bool {
-    guard !e.own_event_id.isNull, !e.id.t.contains("@"), !e.all_day.vero, let f = Tempo.data(e.end_at.str) else { return false }
+    guard !e.own_event_id.isNull || !e.seduta_id.isNull, !e.id.t.contains("@"), !e.all_day.vero, let f = Tempo.data(e.end_at.str) else { return false }
     return Tempo.dataRoma(e.start_at.str) == Tempo.dataRoma(f.addingTimeInterval(-1))
 }
 
@@ -549,7 +554,22 @@ private struct BarraBloccoScelto: View {
     @ObservedObject private var t = Trascinamento.s
 
     var body: some View {
-        if t.selezionata, let e = t.presa?.evento, let id = e.own_event_id.str {
+        if t.selezionata, let e = t.presa?.evento, let seduta = e.seduta_id.str {
+            HStack(spacing: 2) {
+                voce("Apri", "arrow.up.forward.square") { apri(e) }
+                voce("+1 giorno", "sunrise") {
+                    if let g = Tempo.dataRoma(e.start_at.str) {
+                        Logica.s.chiama("allenamenti.regole.spostaSeduta", .str(seduta), .str(Tempo.piuGiorni(g, 1)), nil, .str("calendario"))
+                        GarminBridge.inviaSubito(seduta)
+                    }
+                }
+                voce("Fine", "xmark") {}
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .padding(.bottom, 10)
+        } else if t.selezionata, let e = t.presa?.evento, let id = e.own_event_id.str {
             HStack(spacing: 2) {
                 voce("Apri", "arrow.up.forward.square") { apri(e) }
                 voce("Duplica", "plus.square.on.square") { Azioni.duplicaEvento(id) }
@@ -814,7 +834,7 @@ private final class ControlloreDito: NSObject, UIGestureRecognizerDelegate {
 
     private func spostabile(_ b: BloccoEvento) -> Bool {
         if b.task != nil { return true }
-        guard let e = b.evento, !e.own_event_id.isNull, !e.id.t.contains("@"), !e.all_day.vero, let f = Tempo.data(e.end_at.str) else { return false }
+        guard let e = b.evento, !e.own_event_id.isNull || !e.seduta_id.isNull, !e.id.t.contains("@"), !e.all_day.vero, let f = Tempo.data(e.end_at.str) else { return false }
         return Tempo.dataRoma(e.start_at.str) == Tempo.dataRoma(f.addingTimeInterval(-1))
     }
 
@@ -1046,7 +1066,11 @@ private final class ControlloreDito: NSObject, UIGestureRecognizerDelegate {
     private func salva(_ p: Trascinamento.Presa) {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         let inizio = Tempo.istante(p.giorno, oraCalendario(p.inizio))
-        if let e = p.evento, let id = e.own_event_id.str {
+        if let e = p.evento, let seduta = e.seduta_id.str {
+            // Una seduta: cambia giorno e ora nel Training (e va subito sull'orologio)
+            Logica.s.chiama("allenamenti.regole.spostaSeduta", .str(seduta), .str(p.giorno), .str(oraCalendario(p.inizio)), .str("calendario"))
+            GarminBridge.inviaSubito(seduta)
+        } else if let e = p.evento, let id = e.own_event_id.str {
             let fine = inizio.addingTimeInterval(Double(p.fine - p.inizio) * 60)
             Azioni.salvaEvento(id: id, valori: ["start_at": .str(Tempo.iso(inizio)), "end_at": .str(Tempo.iso(fine))], minutiPromemoria: Azioni.promemoria(evento: id).compactMap { $0.offset_minutes.int })
         } else if let t = p.task {

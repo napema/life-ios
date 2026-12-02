@@ -107,10 +107,12 @@ enum Azioni {
     /// Eventi (propri + .ics) che toccano [da, a), solo calendari visibili, ripetizioni espanse.
     private static var eventiRicordati: [String: [J]] = [:]
     private static var versioneEventi = -1
+    private static var versioneTraining = -1
 
     static func eventi(da: String, a fine: String) -> [J] {
-        if versioneEventi != a.versione {
+        if versioneEventi != a.versione || versioneTraining != Logica.s.versione {
             versioneEventi = a.versione
+            versioneTraining = Logica.s.versione
             eventiRicordati = [:]
         }
         let chiave = "\(da)|\(fine)"
@@ -128,7 +130,26 @@ enum Azioni {
         for e in a.tutte("events") where e.deleted_at.isNull && visibili.contains(e.calendar_id.t) {
             out += espandi(e, da, fine)
         }
+        out += sedute(da: da, a: fine)
         return out.sorted { $0.start_at.t < $1.start_at.t }
+    }
+
+    /// Il calendario delle sedute del Training: non è una tabella, sono le sedute stesse.
+    static let calendarioTraining = "training"
+
+    /// Le sedute del Training come eventi: stessa forma degli altri più seduta_id e colore della categoria.
+    static func sedute(da: String, a fine: String) -> [J] {
+        guard let g1 = Tempo.dataRoma(da), let g2 = Tempo.dataRoma(fine) else { return [] }
+        return Logica.s.chiama("allenamenti.regole.eventiCalendario", .str(g1), .str(g2)).list.compactMap { s in
+            let inizio = Tempo.istante(s.data.t, s.ora.str ?? "17:30")
+            let fineS = inizio.addingTimeInterval(Double(s.minuti.int ?? 45) * 60)
+            let si = Tempo.iso(inizio), sf = Tempo.iso(fineS)
+            guard si < fine, sf > da else { return nil }
+            let fatta = s.stato.t == "fatta" ? "✓ " : s.stato.t == "minima" ? "◐ " : ""
+            return ["id": s.id, "own_event_id": nil, "seduta_id": s.seduta_id, "subscription_id": .str(calendarioTraining), "uid": s.id,
+                    "summary": .str(fatta + s.titolo.t), "description": s.sottotitolo, "location": nil,
+                    "start_at": .str(si), "end_at": .str(sf), "all_day": false, "status": s.stato, "colore": s.colore]
+        }
     }
 
     static func espandi(_ e: J, _ da: String, _ fine: String) -> [J] {

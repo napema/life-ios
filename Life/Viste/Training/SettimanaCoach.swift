@@ -6,6 +6,33 @@ import SwiftUI
 
 func coloreCategoria(_ c: J) -> Color { Color(hex: c.colore.str ?? "#8E8E93") }
 
+/// Dal calendario si apre la scheda della seduta; quello che parte (player, modifica, .FIT) lo fa il Training.
+final class RichiestaTraining: ObservableObject {
+    static let s = RichiestaTraining()
+    enum Azione: Equatable { case avvia(String, Bool), modifica(String), fit(String) }
+    @Published var azione: Azione?
+
+    @MainActor
+    func chiedi(_ a: Azione) {
+        if let m = Modulo.di("allenamenti") { Instradatore.s.apri(m) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { self.azione = a }
+    }
+}
+
+/// La scheda di una seduta aperta da fuori dal Training (calendario, ricerca).
+struct SchedaSedutaDaFuori: View {
+    let id: String
+    @Environment(\.dismiss) private var chiudi
+    var body: some View {
+        SchedaSedutaCoach(id: id,
+                          avvia: { s, m in chiudi(); RichiestaTraining.s.chiedi(.avvia(s.id.t, m)) },
+                          avviaPalestra: { s, m in chiudi(); RichiestaTraining.s.chiedi(.avvia(s.id.t, m)) },
+                          modifica: { s in chiudi(); RichiestaTraining.s.chiedi(.modifica(s.id.t)) },
+                          esportaFIT: { s in chiudi(); RichiestaTraining.s.chiedi(.fit(s.id.t)) })
+    }
+}
+
+
 private func kmTesto(_ v: Double) -> String { String(format: "%.1f km", v).replacingOccurrences(of: ".", with: ",") }
 private func minTesto(_ m: Double) -> String {
     let n = Int(m.rounded())
@@ -32,7 +59,7 @@ func eventiRilevanti(_ giorno: String) -> [J] {
     var visti = Set<String>()
     var out: [J] = []
     for e in Azioni.eventi(da: da, a: a) {
-        if fitness.contains(e.subscription_id.t) { continue }
+        if fitness.contains(e.subscription_id.t) || !e.seduta_id.isNull { continue }
         let titolo = e.summary.str ?? ""
         let t = "\(titolo) \(e.description.str ?? "")".lowercased()
         let ora = Tempo.oraRoma(e.start_at.str) ?? ""

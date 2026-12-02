@@ -137,7 +137,7 @@ struct Home: View {
         let oggi = Tempo.oggi()
         let tasks = Azioni.tasks.filter { Azioni.inOggi($0, oggi) }.sorted(by: Azioni.ordina)
         let (da, a) = Tempo.intervallo(oggi)
-        let eventi = Azioni.eventi(da: da, a: a)
+        let eventi = Azioni.eventi(da: da, a: a).filter { $0.seduta_id.isNull }
         let sorgenti = Azioni.sorgenti
 
         let carte = logica.chiama("home.oggi")
