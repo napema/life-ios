@@ -240,6 +240,7 @@ func iconaGarmin(_ s: J) -> some View {
 struct SchedaSedutaCoach: View {
     let id: String
     let avvia: (J, Bool) -> Void
+    var avviaPalestra: ((J, Bool) -> Void)? = nil
     let modifica: (J) -> Void
     let esportaFIT: (J) -> Void
     @Environment(\.dismiss) private var chiudi
@@ -295,7 +296,21 @@ struct SchedaSedutaCoach: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 // Titolo, quando, quanto
+                let haPal = !s.esercizi.list.isEmpty
+                let mista = corsa && haPal
                 VStack(alignment: .leading, spacing: 6) {
+                    if mista {
+                        HStack(spacing: 6) {
+                            Label("CORSA", systemImage: "figure.run")
+                                .font(.caption2.weight(.bold)).foregroundStyle(Color(hex: "#0A84FF"))
+                                .padding(.horizontal, 8).frame(height: 22)
+                                .background(Color(hex: "#0A84FF").opacity(0.15), in: Capsule())
+                            Label("PALESTRA · \(s.esercizi.list.count) ES.", systemImage: "dumbbell.fill")
+                                .font(.caption2.weight(.bold)).foregroundStyle(Color(hex: "#BF5AF2"))
+                                .padding(.horizontal, 8).frame(height: 22)
+                                .background(Color(hex: "#BF5AF2").opacity(0.15), in: Capsule())
+                        }
+                    }
                     Text(s.titolo.t).font(.largeTitle.weight(.bold)).lineLimit(3).minimumScaleFactor(0.7)
                     Text([giornoLungo(s.data.t), s.ora.str, s.minuti.d > 0 ? minTesto(s.minuti.d) : nil, s.km.d > 0 ? kmTesto(s.km.d) : nil].compactMap { $0 }.joined(separator: " · "))
                         .font(.subheadline).foregroundStyle(Color.secondarioLife)
@@ -355,9 +370,22 @@ struct SchedaSedutaCoach: View {
                 // I pulsanti grandi
                 if daFare || s.statoLeggibile.t == "saltata" {
                     VStack(spacing: 10) {
-                        PulsantePieno(testo: "Inizia", colore: col == Color(hex: "#FFD60A") ? Color(hex: "#FF9500") : col, icona: "play.fill") {
-                            chiudi()
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { avvia(s, false) }
+                        if mista {
+                            HStack(spacing: 10) {
+                                PulsantePieno(testo: "Avvia Corsa", colore: Color(hex: "#0A84FF"), icona: "figure.run") {
+                                    chiudi()
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { avvia(s, false) }
+                                }
+                                PulsantePieno(testo: "Avvia Palestra", colore: Color(hex: "#BF5AF2"), icona: "dumbbell.fill") {
+                                    chiudi()
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { (avviaPalestra ?? avvia)(s, false) }
+                                }
+                            }
+                        } else {
+                            PulsantePieno(testo: "Inizia", colore: col == Color(hex: "#FFD60A") ? Color(hex: "#FF9500") : col, icona: "play.fill") {
+                                chiudi()
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { avvia(s, false) }
+                            }
                         }
                         if corsa {
                             Button { invia(s) } label: {

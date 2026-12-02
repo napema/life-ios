@@ -153,7 +153,7 @@ struct TrainingHubView: View {
         .sheet(item: $builder) { b in FoglioSessionBuilder(seduta: b.s, dataIniziale: b.data) }
         .sheet(item: $routine) { r in FoglioRoutineEdit(routine: r.r) }
         .sheet(item: $dettaglio) { d in
-            SchedaSedutaCoach(id: d.s.id.t, avvia: { s, m in avvia(s, minima: m) }, modifica: { s in
+            SchedaSedutaCoach(id: d.s.id.t, avvia: { s, m in avvia(s, minima: m) }, avviaPalestra: { s, m in avvia(s, minima: m, forza: "palestra") }, modifica: { s in
                 dettaglio = nil
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { builder = BuilderAperto(s: s, data: s.data.t) }
             }, esportaFIT: { s in esportaFIT(s) })
@@ -350,18 +350,50 @@ struct TrainingHubView: View {
         }
     }
 
-    /// La seduta di oggi: cosa, quanto, e il pulsante grande per partire.
+    private func haCorsa(_ s: J) -> Bool {
+        s.tipo.t == "corsa" || s.tipo.t == "test" || s.tipo.t == "mista" || !s.passi.list.isEmpty || s.km.d > 0
+    }
+
+    private func haPalestra(_ s: J) -> Bool {
+        s.tipo.t == "palestra" || s.tipo.t == "mista" || !s.esercizi.list.isEmpty
+    }
+
+    private func eMista(_ s: J) -> Bool {
+        haCorsa(s) && haPalestra(s)
+    }
+
+    private func pillolaParte(_ testo: String, icona: String, colore: Color, fatta: Bool = false) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: fatta ? "checkmark.circle.fill" : icona)
+            Text(testo)
+        }
+        .font(.caption2.weight(.bold))
+        .foregroundStyle(fatta ? Color.successoLife : colore)
+        .padding(.horizontal, 8)
+        .frame(height: 22)
+        .background((fatta ? Color.successoLife : colore).opacity(0.15), in: Capsule())
+    }
+
+    /// La seduta di oggi: cosa, quanto, e il pulsante grande per partire (con pulsanti separati Corsa + Palestra se mista).
     private func schedaSeduta(_ s: J) -> some View {
         let cat = tra("regole.categoria", s)
         let d = (nome: cat.nome.t, icona: Disciplina.di(s.tipo.t).icona, colore: coloreCategoria(cat) == Color(hex: "#FFD60A") ? Color(hex: "#FF9F0A") : coloreCategoria(cat))
         let c = s.conformita
-        let fatta = ["verde", "giallo", "arancione"].contains(c.stato.t) || s.stato.t == "fatto" || s.stato.t == "minima"
+        let mista = eMista(s)
+        let fattaCorsa = c.corsaFatta.vero
+        let fattaPalestra = c.palestraFatta.vero
+        let fatta = mista ? (fattaCorsa && fattaPalestra) || s.stato.t == "fatto" || s.stato.t == "minima" : (["verde", "giallo", "arancione"].contains(c.stato.t) || s.stato.t == "fatto" || s.stato.t == "minima")
         return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Label(d.nome, systemImage: d.icona).font(.subheadline.weight(.semibold)).foregroundStyle(d.colore)
+            HStack(spacing: 6) {
+                if mista {
+                    pillolaParte("CORSA", icona: "figure.run", colore: Disciplina.corsa, fatta: fattaCorsa)
+                    pillolaParte("PALESTRA", icona: "dumbbell.fill", colore: Disciplina.palestra, fatta: fattaPalestra)
+                } else {
+                    Label(d.nome, systemImage: d.icona).font(.subheadline.weight(.semibold)).foregroundStyle(d.colore)
+                }
                 if let o = s.ora.str { Text("· \(o)").font(.subheadline).foregroundStyle(Color.secondarioLife) }
                 Spacer()
-                if fatta || c.stato.t == "rosso" { BollinoConformita(c: c) }
+                if fatta || c.stato.t == "rosso" || (mista && (fattaCorsa || fattaPalestra)) { BollinoConformita(c: c) }
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(s.titolo.t).font(.title2.weight(.bold))
@@ -371,7 +403,7 @@ struct TrainingHubView: View {
                 if s.km.d > 0 { dato(km(s.km.d), "distanza") }
                 if s.minuti.d > 0 { dato(durataBreve(s.minuti.d), "durata") }
                 if s.tapis.vero { dato("Tapis", "km/h") }
-                if s.tipo.t == "palestra" { dato("\(s.esercizi.list.count)", "esercizi") }
+                if !s.esercizi.list.isEmpty { dato("\(s.esercizi.list.count)", "esercizi") }
             }
             if !s.profilo.isNull { ProfileChartView(profilo: s.profilo, altezza: 44) }
 
@@ -380,6 +412,32 @@ struct TrainingHubView: View {
                     Label("Vedi com'è andata", systemImage: "chevron.right").font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity).frame(height: 44)
                 }
                 .buttonStyle(.bordered)
+            } else if mista {
+                HStack(spacing: 10) {
+                    PulsantePieno(testo: fattaCorsa ? "Corsa ✓" : "Avvia Corsa", colore: fattaCorsa ? .successoLife : Disciplina.corsa, icona: fattaCorsa ? "checkmark" : "figure.run") {
+                        avvia(s, minima: false, forza: "corsa")
+                    }
+                    PulsantePieno(testo: fattaPalestra ? "Palestra ✓" : "Avvia Palestra", colore: fattaPalestra ? .successoLife : Disciplina.palestra, icona: fattaPalestra ? "checkmark" : "dumbbell.fill") {
+                        avvia(s, minima: false, forza: "palestra")
+                    }
+                }
+                HStack(spacing: 10) {
+                    if !s.versioneMinima.isNull {
+                        Button { avvia(s, minima: true, forza: fattaCorsa ? "palestra" : "corsa") } label: {
+                            VStack(spacing: 1) {
+                                Text("Versione minima").font(.subheadline.weight(.semibold))
+                                Text(s.versioneMinima.minuti.int.map { "\($0)' · conta come fatta" } ?? "conta come fatta").font(.caption2).foregroundStyle(Color.secondarioLife)
+                            }
+                            .frame(maxWidth: .infinity).frame(height: 48)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Button { dettaglio = SedutaDettaglio(s: s) } label: {
+                        Image(systemName: "ellipsis").frame(width: 48, height: 48)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Dettagli e altre azioni")
+                }
             } else {
                 PulsantePieno(testo: "Inizia", colore: d.colore, icona: "play.fill") { avvia(s, minima: false) }
                 HStack(spacing: 10) {
@@ -634,12 +692,35 @@ struct TrainingHubView: View {
 
     @ViewBuilder
     private func vistaPalestra(_ q: J) -> some View {
-        let oggi = q.seduteOggi.list.first { $0.tipo.t == "palestra" && $0.stato.t != "fatto" }
+        let oggi = q.seduteOggi.list.first { haPalestra($0) && !$0.conformita.palestraFatta.vero && $0.stato.t != "fatto" }
         let spalla = q.limitazioni.list.contains { $0.attiva.vero && $0.zona.t == "spalla" }
         if let b = BozzaStore.carica(), !b.esercizi.isEmpty { cartaRipresa(b) }
 
         if let s = oggi {
-            schedaSeduta(s)
+            if eMista(s) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 6) {
+                        pillolaParte("PALESTRA", icona: "dumbbell.fill", colore: Disciplina.palestra)
+                        Text("Dalla seduta di oggi").font(.caption.weight(.semibold)).foregroundStyle(Color.secondarioLife)
+                        Spacer()
+                        Text("\(s.esercizi.list.count) esercizi").font(.caption.weight(.semibold)).foregroundStyle(Disciplina.palestra)
+                    }
+                    Text(s.titolo.t).font(.title3.weight(.bold))
+                    Text(s.esercizi.list.prefix(5).map { "\($0.nome.t) (\($0.serieTarget.int ?? 3)×\($0.ripTarget.str ?? "10"))" }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(3)
+                    PulsantePieno(testo: "Inizia parte Palestra", colore: Disciplina.palestra, icona: "play.fill") {
+                        avvia(s, minima: false, forza: "palestra")
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    LinearGradient(colors: [Disciplina.palestra.opacity(0.18), Color.cartaLife], startPoint: .top, endPoint: .center),
+                    in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+                )
+            } else {
+                schedaSeduta(s)
+            }
         } else {
             Button { playerPalestra = PalestraAperta(s: nil, titolo: "Allenamento", minima: false) } label: {
                 Label("Inizia un allenamento vuoto", systemImage: "plus").font(.headline).frame(maxWidth: .infinity).frame(height: 52)
@@ -906,10 +987,11 @@ struct TrainingHubView: View {
         }
     }
 
-    private func avvia(_ s: J, minima: Bool) {
+    private func avvia(_ s: J, minima: Bool, forza: String? = nil) {
         tocco()
         avviata = s.id.str
-        if s.tipo.t == "palestra" {
+        let apriPalestra = forza == "palestra" || (forza != "corsa" && s.tipo.t == "palestra")
+        if apriPalestra {
             playerPalestra = PalestraAperta(s: s, titolo: s.titolo.t, minima: minima)
         } else {
             playerCorsa = SedutaAperta(s: s, minima: minima)

@@ -373,17 +373,20 @@ struct Home: View {
         // Priorità 2: Seduta di allenamento di oggi non ancora fatta
         else if let s = sedutaAperta {
             let rosso = Color(hex: "#FF453A")
-            let icona = s.tipo.t == "palestra" ? "dumbbell.fill" : s.tipo.t == "test" ? "stopwatch.fill" : "figure.run"
+            let haEs = !s.esercizi.list.isEmpty
+            let eMista = haEs && (s.tipo.t == "mista" || s.km.d > 0 || !s.passi.list.isEmpty)
+            let icona = eMista ? "figure.run" : s.tipo.t == "palestra" ? "dumbbell.fill" : s.tipo.t == "test" ? "stopwatch.fill" : "figure.run"
             let oraStr = s.ora.str ?? ""
             let quanto = [
                 s.km.d > 0 ? String(format: "%.1f km", s.km.d).replacingOccurrences(of: ".", with: ",") : nil,
                 s.minuti.d > 0 ? "\(Int(s.minuti.d))'" : nil,
+                haEs ? "\(s.esercizi.list.count) esercizi" : nil,
                 !oraStr.isEmpty ? "alle \(oraStr)" : nil
             ].compactMap { $0 }.joined(separator: " · ")
             let avvisoCoach = regoleTr.avvisi.list.first?.str
 
             domusFocus(
-                badge: "ALLENAMENTO DI OGGI",
+                badge: eMista ? "CORSA + PALESTRA" : "ALLENAMENTO DI OGGI",
                 icona: icona,
                 colore: rosso,
                 titolo: s.titolo.t,
