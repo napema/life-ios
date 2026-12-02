@@ -60,7 +60,9 @@ enum GarminBridge {
         }
     }
 
-    /// Invia una seduta strutturata di corsa a Garmin Instinct 2 Solar via Intervals.icu.
+    /// Invia una seduta strutturata all'Instinct 2 via Intervals.icu. Upsert per external_id: reinviare
+    /// la stessa seduta la aggiorna, non la duplica. Fuori: target di passo; tapis: step a tempo con la
+    /// velocità nel nome (coach.testoIntervals). Lo stato (inviato / errore) resta sulla seduta.
     static func inviaSeduta(_ seduta: J) async -> Esito {
         let cred = tra("coach.credenzialiGarmin")
         let athleteId = cred.athleteId.t.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -68,40 +70,54 @@ enum GarminBridge {
         guard !athleteId.isEmpty, !apiKey.isEmpty else {
             return Esito(ok: false, messaggio: "Configura Athlete ID e API Key di Intervals.icu nelle impostazioni Garmin.")
         }
-
         let descrizione = tra("coach.testoIntervals", seduta).t
-        let data = seduta.data.t
-        let nome = seduta.titolo.t
-        guard let url = URL(string: "https://intervals.icu/api/v1/athlete/\(athleteId)/events") else {
+        let nome = seduta.tapis.vero ? "\(seduta.titolo.t) (tapis)" : seduta.titolo.t
+        let ora = seduta.ora.str ?? "08:00"
+        guard let url = URL(string: "https://intervals.icu/api/v1/athlete/\(athleteId)/events/bulk?upsert=true") else {
             return Esito(ok: false, messaggio: "Athlete ID non valido.")
         }
-
-        let payload: [String: Any] = [
+        let payload: [[String: Any]] = [[
             "category": "WORKOUT",
-            "start_date_local": "\(data)T08:00:00",
+            "start_date_local": "\(seduta.data.t)T\(ora):00",
             "type": "Run",
             "name": nome,
             "description": descrizione,
             "external_id": "life-\(seduta.id.t)",
-        ]
-
+        ]]
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue(authHeader(apiKey: apiKey), forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
-
+        let esito: Esito
         do {
             let (body, resp) = try await URLSession.shared.data(for: req)
-            guard let http = resp as? HTTPURLResponse else { return Esito(ok: false, messaggio: "Risposta non valida.") }
-            if (200..<300).contains(http.statusCode) {
-                await MainActor.run { tra("coach.aggiornaSeduta", seduta.id, ["garminInviatoIl": .str(Tempo.oggi())]) }
-                return Esito(ok: true, messaggio: "«\(nome)» inviato a Garmin Instinct via Intervals.icu.")
+            if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+                esito = Esito(ok: true, messaggio: "«\(seduta.titolo.t)» è sull'orologio alla prossima sincronizzazione.")
+            } else {
+                let codice = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                esito = Esito(ok: false, messaggio: "Intervals.icu (\(codice)): \((String(data: body, encoding: .utf8) ?? "").prefix(160))")
             }
-            let err = String(data: body, encoding: .utf8) ?? "HTTP \(http.statusCode)"
-            return Esito(ok: false, messaggio: "Intervals.icu (\(http.statusCode)): \(err.prefix(160))")
         } catch {
-            return Esito(ok: false, messaggio: "Errore rete: \(error.localizedDescription)")
+            esito = Esito(ok: false, messaggio: "Errore rete: \(error.localizedDescription)")
+        }
+        await MainActor.run { tra("regole.segnaGarmin", seduta.id, ["ok": .bool(esito.ok), "messaggio": .str(esito.messaggio)]) }
+        return esito
+    }
+
+    /// Le corse dei prossimi 7 giorni mai inviate (o cambiate dopo l'invio) vanno sull'orologio da sole.
+    /// Una volta ogni 30 minuti al massimo, solo se Intervals.icu è configurato.
+    private static var ultimoGiro = Date.distantPast
+    @MainActor
+    static func inviaAutomatico() {
+        guard Date().timeIntervalSince(ultimoGiro) > 1800 else { return }
+        let cred = tra("coach.credenzialiGarmin")
+        guard !cred.athleteId.t.isEmpty, !cred.apiKey.t.isEmpty else { return }
+        let lista = tra("regole.daInviareGarmin", .str(Tempo.oggi())).list
+        ultimoGiro = Date()
+        guard !lista.isEmpty else { return }
+        Task {
+            for s in lista.prefix(10) { _ = await inviaSeduta(s) }
         }
     }
 

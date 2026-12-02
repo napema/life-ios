@@ -66,6 +66,7 @@ struct FoglioCheckin: View {
     @Environment(\.dismiss) private var chiudi
     @State private var peso = ""
     @State private var vita = ""
+    @State private var sonnoOre = ""
     @State private var sonno = 3
     @State private var fatica = 3
     @State private var dolore = 0
@@ -94,6 +95,15 @@ struct FoglioCheckin: View {
                                 .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
                         }
                     }
+                }
+
+                Blocco(eti: "Sonno di stanotte") {
+                    TextField("Ore dormite, es. 7,5", text: $sonnoOre)
+                        .keyboardType(.decimalPad)
+                        .font(.title3.weight(.semibold)).monospacedDigit()
+                        .padding(10)
+                        .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
+                    Text("Sotto le 6 ore la qualità di oggi diventa facile.").font(.caption).foregroundStyle(Color.secondarioLife)
                 }
 
                 Blocco(eti: "Come stai questa settimana?") {
@@ -156,6 +166,7 @@ struct FoglioCheckin: View {
         tra("coach.salvaCheckin", [
             "pesoKg": .str(peso),
             "vitaCm": .str(vita),
+            "sonnoOre": .str(sonnoOre),
             "sonno": .n(sonno),
             "fatica": .n(fatica),
             "dolore": .n(dolore),
@@ -168,6 +179,7 @@ struct FoglioCheckin: View {
 struct FoglioTestCorsa: View {
     @Environment(\.dismiss) private var chiudi
     @State private var distanza = 3000
+    @State private var test = "T0"
     @State private var minuti = "12"
     @State private var secondi = "30"
 
@@ -177,11 +189,12 @@ struct FoglioTestCorsa: View {
                 Blocco(eti: "Registra risultato test") {
                     Text("Dal risultato del test sui 3000 m o 5000 m Life ricalcola automaticamente la tua previsione sui 5 km e aggiorna tutti i ritmi (passo/km e velocità km/h del tapis Precor).")
                         .font(.footnote).foregroundStyle(Color.secondarioLife)
-                    Picker("Distanza", selection: $distanza) {
-                        Text("3000 m").tag(3000)
-                        Text("5000 m").tag(5000)
+                    Picker("Test", selection: $test) {
+                        ForEach(["T0", "T1", "T2", "T3"], id: \.self) { Text($0).tag($0) }
                     }
                     .pickerStyle(.segmented)
+                    .onChange(of: test) { _, t in distanza = t == "T3" ? 5000 : 3000 }
+                    Text(test == "T3" ? "5000 m · semaforo ≤ 20:25" : "3000 m · semaforo ≤ \(["T0": "12:30", "T1": "12:15", "T2": "12:05"][test] ?? "")").font(.caption).foregroundStyle(Color.secondarioLife)
 
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
@@ -203,10 +216,11 @@ struct FoglioTestCorsa: View {
                     PulsantePieno(testo: "Aggiorna ritmi e proiezione 5K", colore: Color(hex: "#FF453A"), icona: "stopwatch") {
                         let tot = (Int(minuti) ?? 0) * 60 + (Int(secondi) ?? 0)
                         guard tot >= 300 else { return avviso("Inserisci un tempo valido.", errore: true) }
-                        let res = tra("coach.registraTestCorsa", .n(distanza), .n(tot))
-                        if let stima = res.stima5k.num {
-                            avviso("Ritmi aggiornati! Stima 5K: \(tra("coach.mmss", .num(stima)).t)")
-                        }
+                        let res = tra("regole.registraTestV2", ["metri": .n(distanza), "secondi": .n(tot), "data": .str(Tempo.oggi()), "test": .str(test)])
+                        let sem = res.semaforo
+                        let colore = ["verde": "🟢", "giallo": "🟡", "rosso": "🔴"][sem.colore.t] ?? ""
+                        avviso("VDOT \(res.vdot.t) · 5000 previsto \(res.previsione5k.t) · \(colore) \(sem.isNull ? "" : "soglia \(sem.soglia.t)") · \(res.aggiornate.int ?? 0) sedute ricalcolate")
+                        Notifiche.s.riprogramma()
                         chiudi()
                     }
                 }

@@ -110,10 +110,12 @@ struct TrainingHubView: View {
     @State private var foglio: String?
     @State private var sincronizzo = false
     @State private var invioGarmin: String?
+    @State private var avviata: String?
+    @State private var feedbackPer: IdTesto?
 
     private var titolo: String {
         switch scheda {
-        case "corsa": return "Corsa"
+        case "corsa", "settimana": return "Settimana"
         case "palestra": return "Palestra"
         case "progressi": return "Progressi"
         default: return "Oggi"
@@ -125,7 +127,9 @@ struct TrainingHubView: View {
         let q = tra("coach.quadroV2", .str(Tempo.oggi()), .n(offsetSettimana))
         return Pagina {
             switch scheda {
-            case "corsa": vistaCorsa(q)
+            case "corsa", "settimana":
+                VistaSettimanaCoach(offset: $offsetSettimana, apri: { s in dettaglio = SedutaDettaglio(s: s) }, foglio: { foglio = $0 })
+                vistaCorsa(q)
             case "palestra": vistaPalestra(q)
             case "progressi": vistaProgressi(q)
             default: vistaOggi(q)
@@ -133,16 +137,22 @@ struct TrainingHubView: View {
         }
         .navigationTitle(titolo)
         .toolbar { barra }
-        .fullScreenCover(item: $playerCorsa) { p in
+        .fullScreenCover(item: $playerCorsa, onDismiss: chiediFeedback) { p in
             PlayerCorsa(seduta: p.s, minima: p.minima) { tipo in playerMobilita = IdTesto(id: tipo) }
         }
-        .fullScreenCover(item: $playerPalestra) { p in
+        .fullScreenCover(item: $playerPalestra, onDismiss: chiediFeedback) { p in
             PlayerPalestra(seduta: p.s, titoloIniziale: p.titolo, minima: p.minima, riprendi: p.riprendi) { tipo in playerMobilita = IdTesto(id: tipo) }
         }
         .fullScreenCover(item: $playerMobilita) { m in PlayerMobilita(tipo: m.id) }
         .sheet(item: $builder) { b in FoglioSessionBuilder(seduta: b.s, dataIniziale: b.data) }
         .sheet(item: $routine) { r in FoglioRoutineEdit(routine: r.r) }
-        .sheet(item: $dettaglio) { d in dettaglioSeduta(d.s) }
+        .sheet(item: $dettaglio) { d in
+            SchedaSedutaCoach(id: d.s.id.t, avvia: { s, m in avvia(s, minima: m) }, modifica: { s in
+                dettaglio = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { builder = BuilderAperto(s: s, data: s.data.t) }
+            }, esportaFIT: { s in esportaFIT(s) })
+        }
+        .sheet(item: $feedbackPer) { f in FoglioFeedback(id: f.id, titolo: tra("regole.seduta", .str(f.id)).titolo.t) }
         .sheet(item: $corsaAperta) { c in FoglioCorsa(id: c.id) }
         .sheet(item: $fitFile) { f in CondividiFile(url: f.url) }
         .sheet(item: Binding(get: { foglio.map { IdTesto(id: $0) } }, set: { foglio = $0?.id })) { f in
@@ -153,6 +163,7 @@ struct TrainingHubView: View {
             case "test": FoglioTestCorsa()
             case "libreria": ElencoEsercizi()
             case "strumenti": FoglioStrumentiPalestra()
+            case "registro": FoglioRegistroCoach()
             default:
                 NavigationStack {
                     Pagina {
@@ -171,7 +182,7 @@ struct TrainingHubView: View {
     @ToolbarContentBuilder
     private var barra: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
-            if scheda == "corsa" {
+            if scheda == "corsa" || scheda == "settimana" {
                 Button { sincronizza() } label: {
                     if sincronizzo { ProgressView() } else { Image(systemName: "arrow.triangle.2.circlepath") }
                 }
@@ -195,6 +206,7 @@ struct TrainingHubView: View {
                         avviso("Report della settimana copiato: incollalo a Claude")
                     } label: { Label("Copia il report per Claude", systemImage: "doc.on.doc") }
                     Button { foglio = "checkin" } label: { Label("Check-in della settimana", systemImage: "heart.text.square") }
+                    Button { foglio = "registro" } label: { Label("Note e modifiche del coach", systemImage: "clock.arrow.circlepath") }
                 }
                 Section {
                     Button { foglio = "test" } label: { Label("Registra un test", systemImage: "stopwatch") }
@@ -431,40 +443,6 @@ struct TrainingHubView: View {
     @ViewBuilder
     private func vistaCorsa(_ q: J) -> some View {
         obiettivo5000(q)
-
-        // La settimana: ‹ 1–7 dic ›
-        HStack {
-            Button { offsetSettimana -= 1 } label: { Image(systemName: "chevron.left").frame(width: 36, height: 36) }
-            Spacer()
-            VStack(spacing: 1) {
-                Text(offsetSettimana == 0 ? "Questa settimana" : offsetSettimana == 1 ? "Prossima settimana" : offsetSettimana == -1 ? "Settimana scorsa" : "Settimana")
-                    .font(.headline)
-                Text("\(giornoBreve(q.settimana.dal.t)) – \(giornoBreve(q.settimana.al.t))").font(.caption).foregroundStyle(Color.secondarioLife)
-            }
-            .onTapGesture { offsetSettimana = 0 }
-            Spacer()
-            Button { offsetSettimana += 1 } label: { Image(systemName: "chevron.right").frame(width: 36, height: 36) }
-        }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.circle)
-
-        VStack(spacing: 0) {
-            ForEach(Array(q.settimana.giorni.list.enumerated()), id: \.offset) { i, g in
-                if i > 0 { Divider().padding(.leading, 62) }
-                giornoCorsa(g)
-            }
-        }
-        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-
-        HStack(spacing: 14) {
-            ForEach([("Verde", "#30D158"), ("Giallo", "#FFD60A"), ("Arancio", "#FF9500"), ("Saltata", "#FF453A")], id: \.0) { n, c in
-                HStack(spacing: 4) {
-                    Circle().fill(Color(hex: c)).frame(width: 7, height: 7)
-                    Text(n).font(.caption2).foregroundStyle(Color.secondarioLife)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
 
         ritmi(q)
 
@@ -878,8 +856,19 @@ struct TrainingHubView: View {
 
     // MARK: - Azioni
 
+    /// Chiusi i player: se la seduta risulta fatta e non ha il feedback, 10 secondi di sforzo e dolore.
+    private func chiediFeedback() {
+        guard let id = avviata else { return }
+        avviata = nil
+        Notifiche.s.riprogramma()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            if tra("regole.senzaFeedback", .str(id)).vero { feedbackPer = IdTesto(id: id) }
+        }
+    }
+
     private func avvia(_ s: J, minima: Bool) {
         tocco()
+        avviata = s.id.str
         if s.tipo.t == "palestra" {
             playerPalestra = PalestraAperta(s: s, titolo: s.titolo.t, minima: minima)
         } else {

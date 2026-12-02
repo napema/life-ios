@@ -159,8 +159,8 @@ struct MiniApp: View {
             ]
         case "allenamenti":
             return [
+                SchedaApp(id: "settimana", titolo: "Settimana", icona: "calendar"),
                 SchedaApp(id: "oggi", titolo: "Oggi", icona: "flame.fill"),
-                SchedaApp(id: "corsa", titolo: "Corsa", icona: "figure.run"),
                 SchedaApp(id: "palestra", titolo: "Palestra", icona: "dumbbell.fill"),
                 SchedaApp(id: "mobilita", titolo: "Mobilità", icona: "figure.flexibility"),
                 SchedaApp(id: "progressi", titolo: "Progressi", icona: "chart.line.uptrend.xyaxis"),

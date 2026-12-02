@@ -475,6 +475,10 @@ struct Home: View {
                 if !quanto.isEmpty || !s.sottotitolo.t.isEmpty {
                     Text(quanto.isEmpty ? s.sottotitolo.t : quanto).font(.subheadline).foregroundStyle(Color.secondarioLife).lineLimit(2)
                 }
+                // Il coach interno: ieri saltata, sonno corto, dolore
+                ForEach(Array(Logica.s.chiama("allenamenti.regole.regoleOggi", argomenti: [.str(Tempo.oggi())]).avvisi.list.enumerated()), id: \.offset) { _, a in
+                    Label(a.t, systemImage: "exclamationmark.triangle.fill").font(.subheadline.weight(.medium)).foregroundStyle(Color(hex: "#FF9500"))
+                }
                 HStack(spacing: 10) {
                     Button { apriTraining() } label: {
                         Label("Allenati", systemImage: "play.fill").font(.headline).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 46).background(rosso, in: Capsule())
