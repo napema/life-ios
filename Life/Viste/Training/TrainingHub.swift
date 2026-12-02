@@ -140,6 +140,7 @@ struct TrainingHubView: View {
             }
         }
         .navigationTitle(titolo)
+        .buttonBorderShape(.capsule)
         .modifier(MenuTitoloPiano(attivo: ["piano", "corsa", "settimana"].contains(scheda), scelta: $vistaPiano))
         .animation(.snappy, value: vistaPiano)
         .toolbar { barra }

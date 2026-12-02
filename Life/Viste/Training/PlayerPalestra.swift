@@ -85,6 +85,7 @@ struct PlayerPalestra: View {
             }
             .navigationTitle(sessione.map { minima ? "\($0.titolo) · minima" : $0.titolo } ?? titoloIniziale)
             .navigationBarTitleDisplayMode(.inline)
+            .buttonBorderShape(.capsule)
             .toolbar {
                 if riepilogo == nil, let s = sessione {
                     ToolbarItem(placement: .cancellationAction) {
@@ -345,8 +346,8 @@ private struct SchedaEsercizioPlayer: View {
                 tocco()
                 sessione.aggiungiSerie(a: e)
             } label: {
-                Label("Aggiungi serie", systemImage: "plus").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity).frame(height: 36)
-                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                Label("Aggiungi serie", systemImage: "plus").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity).frame(height: 38)
+                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
             }
             .buttonStyle(.plain)
         }

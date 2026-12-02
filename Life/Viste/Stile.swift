@@ -205,7 +205,7 @@ struct PulsantePieno: View {
             .frame(maxWidth: .infinity)
             .frame(height: 48)
             .foregroundStyle(.white)
-            .background(colore, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(colore, in: Capsule())
         }
         .buttonStyle(.plain)
     }

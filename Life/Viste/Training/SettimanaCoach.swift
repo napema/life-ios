@@ -262,6 +262,7 @@ struct SchedaSedutaCoach: View {
             }
             .navigationTitle(s.categoria.nome.str ?? "Seduta")
             .navigationBarTitleDisplayMode(.inline)
+            .buttonBorderShape(.capsule)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Fine") { chiudi() } }
                 if !s.isNull {
@@ -417,7 +418,7 @@ struct SchedaSedutaCoach: View {
                                 }
                             } label: {
                                 Text("Saltata").font(.headline).frame(maxWidth: .infinity).frame(height: 48)
-                                    .background(Color(hex: "#FF453A").opacity(0.15), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .background(Color(hex: "#FF453A").opacity(0.15), in: Capsule())
                                     .foregroundStyle(Color(hex: "#FF453A"))
                             }
                         }
