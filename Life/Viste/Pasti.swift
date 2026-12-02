@@ -70,6 +70,7 @@ struct VistaPasti: View {
             case "altro":
                 ImpostazioniPasti(importa: { importa = true }, pianifica: { pianifica = GiorniPiano(giorni: $0) }, restanti: giorniRestanti, prossima: giorniProssima)
             default:
+                CoachPasti(iso: iso)
                 bilancio
                 if let daPianificare {
                     Button { pianifica = GiorniPiano(giorni: giorniProssima) } label: {

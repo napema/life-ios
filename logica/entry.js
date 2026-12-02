@@ -33,6 +33,7 @@ import * as mobilitaEsercizi from '@atlas/mobilita/esercizi.js';
 import * as mobilitaPonte from '@atlas/mobilita/ponte.js';
 import * as mobilitaSessione from '@atlas/mobilita/sessione.js';
 import * as pastiCalcolo from '@atlas/pasti/calcolo.js';
+import * as pastiCoach from '@atlas/pasti/coach.js';
 import * as pastiDati from '@atlas/pasti/dati.js';
 import * as pastiImporta from '@atlas/pasti/importa.js';
 import * as pastiPiano from '@atlas/pasti/piano.js';
@@ -160,7 +161,7 @@ const L = {
     },
     clip: mobilitaClip,
     dati: mobilitaDati, esercizi: mobilitaEsercizi, ponte: mobilitaPonte, sessione: mobilitaSessione },
-  pasti: { calcolo: pastiCalcolo, dati: pastiDati, importa: pastiImporta, piano: pastiPiano },
+  pasti: { coach: pastiCoach, calcolo: pastiCalcolo, dati: pastiDati, importa: pastiImporta, piano: pastiPiano },
   sezione: { dati: sezioneDati },
   rank,
 };
