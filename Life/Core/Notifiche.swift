@@ -72,7 +72,7 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
             } else if let e = r.event_id.str, let evento = archivio.riga("events", e) {
                 if !evento.deleted_at.isNull { continue }
                 let inizio = evento.all_day.vero ? Tempo.etichetta(Tempo.dataRoma(evento.start_at.str) ?? "") : (Tempo.oraRoma(evento.start_at.str) ?? "")
-                voci.append(Voce(id: id, quando: quando, titolo: evento.title.str ?? "Evento", corpo: inizio, apri: "evento:\(e)"))
+                voci.append(Voce(id: id, quando: quando, titolo: evento.title.str ?? "Evento", corpo: inizio, apri: "evento:\(e)/\(Tempo.dataRoma(evento.start_at.str) ?? Tempo.oggi())"))
             }
         }
         // Rank: «oggi per Rank» la mattina, il debito la sera (al massimo 2 al giorno), calcolate dalla logica
@@ -101,13 +101,13 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
                 let minuti = x.minuti.int.map { "\($0)" } ?? "45"
                 let palestra = x.tipo.t == "palestra" || x.tipo.t == "mista"
                 if feriale && palestra && attiva("mattina") {
-                    training.append(Voce(id: "tr-m-\(id)", quando: Tempo.istante(g, "07:15"), titolo: "Training", corpo: "Oggi: \(x.titolo.t) alle \(ora). Borsa nello zaino.", apri: "modulo:allenamenti"))
+                    training.append(Voce(id: "tr-m-\(id)", quando: Tempo.istante(g, "07:15"), titolo: "Training", corpo: "Oggi: \(x.titolo.t) alle \(ora). Borsa nello zaino.", apri: "seduta:\(id)"))
                 }
                 if feriale && attiva("aula") {
-                    training.append(Voce(id: "tr-v-\(id)", quando: Tempo.istante(g, "16:45"), titolo: "Training", corpo: "Dall'aula dritto in palestra: \(x.titolo.t), \(minuti)'.", apri: "modulo:allenamenti"))
+                    training.append(Voce(id: "tr-v-\(id)", quando: Tempo.istante(g, "16:45"), titolo: "Training", corpo: "Dall'aula dritto in palestra: \(x.titolo.t), \(minuti)'.", apri: "seduta:\(id)"))
                 }
                 if !feriale && x.tipo.t != "palestra" && attiva("weekend") {
-                    training.append(Voce(id: "tr-w-\(id)", quando: Tempo.istante(g, "09:30"), titolo: "Training", corpo: "\(x.titolo.t) \(x.tapis.vero ? "sul tapis" : "fuori"), \(minuti)'. Allenamento già sul Garmin.", apri: "modulo:allenamenti"))
+                    training.append(Voce(id: "tr-w-\(id)", quando: Tempo.istante(g, "09:30"), titolo: "Training", corpo: "\(x.titolo.t) \(x.tapis.vero ? "sul tapis" : "fuori"), \(minuti)'. Allenamento già sul Garmin.", apri: "seduta:\(id)"))
                 }
                 if attiva("minima") {
                     let dopo = Tempo.istante(g, ora).addingTimeInterval(60 * 60)
@@ -115,7 +115,7 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
                     let m = x.versioneMinima
                     let minima = m.isNull ? "20' facile" : (m.descrizione.str ?? m.titolo.t)
                     if (m.minuti.int ?? 1) > 0 {
-                        training.append(Voce(id: "tr-s-\(id)", quando: quando, titolo: "Training", corpo: "Non è partita. Versione minima: \(minima).", apri: "modulo:allenamenti"))
+                        training.append(Voce(id: "tr-s-\(id)", quando: quando, titolo: "Training", corpo: "Non è partita. Versione minima: \(minima).", apri: "seduta:\(id)"))
                     }
                 }
             }
@@ -126,7 +126,7 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
                 let f = DateFormatter()
                 f.dateFormat = "HH:mm"
                 f.timeZone = TimeZone(identifier: "Europe/Rome")
-                training.append(Voce(id: "tr-t-\(id)", quando: Tempo.istante(Tempo.piuGiorni(g, -1), "21:30"), titolo: "Training", corpo: "Domani \(t.titolo.t). A letto entro le 23:30, colazione \(f.string(from: colazione)).", apri: "modulo:allenamenti"))
+                training.append(Voce(id: "tr-t-\(id)", quando: Tempo.istante(Tempo.piuGiorni(g, -1), "21:30"), titolo: "Training", corpo: "Domani \(t.titolo.t). A letto entro le 23:30, colazione \(f.string(from: colazione)).", apri: "seduta:\(id)"))
             }
             // Il riposo: 2' di collo
             if delGiorno.isEmpty, !sedute.isEmpty, attiva("collo") {

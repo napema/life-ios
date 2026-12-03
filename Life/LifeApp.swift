@@ -171,12 +171,9 @@ struct Radice: View {
         .onChange(of: notifiche.daAprire) { _, apri in
             guard let apri else { return }
             notifiche.daAprire = nil
-            if apri.hasPrefix("task:") {
-                instradatore.apri(url: LinkLife.task(String(apri.dropFirst(5))))
-            } else if apri.hasPrefix("evento:") {
-                instradatore.apri(.calendario)
-            } else if apri.hasPrefix("modulo:"), let m = Modulo.di(String(apri.dropFirst(7))) {
-                instradatore.apri(m)
+            // «tipo:resto» → life://tipo/resto: il task, l'evento (col suo giorno), la seduta, il modulo
+            if let due = apri.firstIndex(of: ":"), let u = URL(string: "life://\(apri[..<due])/\(apri[apri.index(after: due)...])") {
+                instradatore.apri(url: u)
             }
         }
         .onAppear(perform: applicaDemo)

@@ -175,6 +175,14 @@ struct TrainingHubView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { builder = BuilderAperto(s: s, data: s.data.t) }
             }, esportaFIT: { s in esportaFIT(s) })
         }
+        // Da una notifica: la scheda di quella seduta
+        .onReceive(Instradatore.s.$seduta) { id in
+            guard let id else { return }
+            Instradatore.s.seduta = nil
+            let s = tra("regole.seduta", .str(id), .str(Tempo.oggi()))
+            guard !s.isNull else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { dettaglio = SedutaDettaglio(s: s) }
+        }
         .sheet(item: $feedbackPer) { f in FoglioFeedback(id: f.id, titolo: tra("regole.seduta", .str(f.id)).titolo.t) }
         .sheet(item: $corsaAperta) { c in FoglioCorsa(id: c.id) }
         .sheet(item: $fitFile) { f in CondividiFile(url: f.url) }

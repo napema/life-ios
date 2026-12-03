@@ -23,6 +23,8 @@ final class Instradatore: ObservableObject {
     @Published var evento: LinkEvento?
     @Published var nuovoTask = false
     @Published var movimento: String?
+    /// La seduta da aprire in Training (dalla notifica): Training la prende e la azzera.
+    @Published var seduta: String?
     /// La scheda con cui si apre la prossima mini-app.
     var schedaIniziale: String?
 
@@ -54,6 +56,12 @@ final class Instradatore: ObservableObject {
             movimento = parti.first == "entrata" ? "in" : "out"
         case "modulo":
             if let id = parti.first, let m = Modulo.di(id) { apri(m) }
+        // una seduta del Training: si apre Training con la sua scheda sopra
+        case "seduta":
+            guard let id = parti.first, let m = Modulo.di("allenamenti") else { break }
+            seduta = id
+            if aperta?.modulo != m { schedaIniziale = "oggi" }
+            apri(m)
         // la notifica «Il PC ti ha mandato un file»
         case "vassoio": apri(.vassoio)
         default: break
