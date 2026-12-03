@@ -672,7 +672,7 @@ struct TrainingHubView: View {
                     Spacer(minLength: 4)
                     if c.stato.t != "grigio" { Text(c.etichetta.str ?? "").font(.caption.weight(.semibold)).foregroundStyle(striscia) }
                 }
-                Text([s.km.d > 0 ? km(s.km.d) : nil, s.minuti.d > 0 ? durataBreve(s.minuti.d) : nil, s.garminInviatoIl.vero ? "sull'orologio" : nil].compactMap { $0 }.joined(separator: " · "))
+                Text([s.km.d > 0 ? km(s.km.d) : nil, s.minuti.d > 0 ? durataBreve(s.minuti.d) : nil, s.garminStato.str == "inviato" && !s.garminDaInviare.vero ? "sull'orologio" : nil].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(Color.secondarioLife)
                 if !s.profilo.isNull { ProfileChartView(profilo: s.profilo, altezza: 18) }
             }
@@ -956,7 +956,7 @@ struct TrainingHubView: View {
                     }
                     if s.tipo.t != "palestra" {
                         Button { inviaGarmin(s) } label: {
-                            Label(invioGarmin == s.id.t ? "Invio all'orologio…" : s.garminInviatoIl.vero ? "Già sull'orologio · invia di nuovo" : "Manda all'orologio", systemImage: "applewatch.radiowaves.left.and.right")
+                            Label(invioGarmin == s.id.t ? "Invio all'orologio…" : s.garminStato.str == "inviato" && !s.garminDaInviare.vero ? "Già sull'orologio · invia di nuovo" : "Manda all'orologio", systemImage: "applewatch.radiowaves.left.and.right")
                         }
                         .disabled(invioGarmin == s.id.t)
                         Button { esportaFIT(s) } label: { Label("Esporta il file .FIT", systemImage: "square.and.arrow.up") }

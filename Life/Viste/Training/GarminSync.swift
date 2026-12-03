@@ -90,10 +90,20 @@ enum GarminBridge {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
         let esito: Esito
+        var inCoda = false
         do {
             let (body, resp) = try await URLSession.shared.data(for: req)
             if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
-                esito = Esito(ok: true, messaggio: "«\(seduta.titolo.t)» è sull'orologio alla prossima sincronizzazione.")
+                // Non mi fido del 200: rileggo da Intervals se l'evento c'è nel giorno giusto e se Garmin l'ha ricevuto
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if let letto = await leggiIntervals(athleteId: athleteId, apiKey: apiKey, da: seduta.data.t, a: seduta.data.t) {
+                    let v = await MainActor.run { tra("regole.verificaInvioGarmin", seduta.id, letto.eventi, letto.atleta) }
+                    esito = Esito(ok: v.ok.vero, messaggio: v.messaggio.t)
+                    inCoda = v.inCoda.vero
+                } else {
+                    esito = Esito(ok: true, messaggio: "Inviata a Intervals.icu: controllo Garmin al prossimo giro.")
+                    inCoda = true
+                }
             } else {
                 let codice = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 esito = Esito(ok: false, messaggio: "Intervals.icu (\(codice)): \((String(data: body, encoding: .utf8) ?? "").prefix(160))")
@@ -101,8 +111,46 @@ enum GarminBridge {
         } catch {
             esito = Esito(ok: false, messaggio: "Errore rete: \(error.localizedDescription)")
         }
-        await MainActor.run { tra("regole.segnaGarmin", seduta.id, ["ok": .bool(esito.ok), "messaggio": .str(esito.messaggio)]) }
+        await MainActor.run { tra("regole.segnaGarmin", seduta.id, ["ok": .bool(esito.ok), "inCoda": .bool(inCoda), "messaggio": .str(esito.messaggio)]) }
         return esito
+    }
+
+    /// Quello che Intervals.icu ha davvero: gli eventi tra due date e, dell'atleta, solo le due voci Garmin.
+    private static func leggiIntervals(athleteId: String, apiKey: String, da: String, a: String) async -> (eventi: J, atleta: J)? {
+        guard let uE = URL(string: "https://intervals.icu/api/v1/athlete/\(athleteId)/events?oldest=\(da)&newest=\(a)"),
+              let uA = URL(string: "https://intervals.icu/api/v1/athlete/\(athleteId)") else { return nil }
+        var rE = URLRequest(url: uE), rA = URLRequest(url: uA)
+        rE.setValue(authHeader(apiKey: apiKey), forHTTPHeaderField: "Authorization")
+        rA.setValue(authHeader(apiKey: apiKey), forHTTPHeaderField: "Authorization")
+        do {
+            async let pE = URLSession.shared.data(for: rE)
+            async let pA = URLSession.shared.data(for: rA)
+            let (dE, sE) = try await pE
+            let (dA, sA) = try await pA
+            guard (sE as? HTTPURLResponse)?.statusCode == 200, (sA as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            let at = J.parse(dA)
+            return (J.parse(dE), .obj(["icu_garmin_upload_workouts": at.icu_garmin_upload_workouts, "icu_garmin_last_upload": at.icu_garmin_last_upload]))
+        } catch { return nil }
+    }
+
+    /// Allinea Life a Intervals: icona verde solo per le sedute che Garmin ha ricevuto, da reinviare quelle
+    /// sparite o spostate, e via da Intervals (quindi dall'orologio) le sedute che Life non ha più o i doppioni.
+    static func riconcilia(giorni: Int = 14) async {
+        let cred = await MainActor.run { tra("coach.credenzialiGarmin") }
+        let athleteId = cred.athleteId.t.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiKey = cred.apiKey.t.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !athleteId.isEmpty, !apiKey.isEmpty else { return }
+        let oggi = Tempo.oggi(), fino = Tempo.piuGiorni(oggi, giorni)
+        guard let letto = await leggiIntervals(athleteId: athleteId, apiKey: apiKey, da: oggi, a: fino) else { return }
+        let res = await MainActor.run { tra("regole.riconciliaGarmin", letto.eventi, letto.atleta, .str(oggi), .str(fino)) }
+        for id in res.elimina.list {
+            let n = id.int.map(String.init) ?? id.t
+            guard !n.isEmpty, let u = URL(string: "https://intervals.icu/api/v1/athlete/\(athleteId)/events/\(n)") else { continue }
+            var r = URLRequest(url: u)
+            r.httpMethod = "DELETE"
+            r.setValue(authHeader(apiKey: apiKey), forHTTPHeaderField: "Authorization")
+            _ = try? await URLSession.shared.data(for: r)
+        }
     }
 
     /// Le corse dei prossimi 7 giorni mai inviate (o cambiate dopo l'invio) vanno sull'orologio da sole.
@@ -115,9 +163,9 @@ enum GarminBridge {
         guard !cred.athleteId.t.isEmpty, !cred.apiKey.t.isEmpty else { return }
         let lista = tra("regole.daInviareGarmin", .str(Tempo.oggi())).list
         ultimoGiro = Date()
-        guard !lista.isEmpty else { return }
         Task {
             for s in lista.prefix(10) { _ = await inviaSeduta(s) }
+            await riconcilia()
         }
     }
 

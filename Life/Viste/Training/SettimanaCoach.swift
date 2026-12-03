@@ -255,6 +255,8 @@ func iconaGarmin(_ s: J) -> some View {
     switch s.garminStato.str {
     case "inviato" where !s.garminDaInviare.vero:
         Image(systemName: "applewatch.radiowaves.left.and.right").foregroundStyle(Color(hex: "#30D158"))
+    case "in coda" where !s.garminDaInviare.vero:
+        Image(systemName: "applewatch").foregroundStyle(Color(hex: "#FF9F0A"))
     case "errore":
         Image(systemName: "applewatch.slash").foregroundStyle(Color(hex: "#FF453A"))
     default:
@@ -417,7 +419,7 @@ struct SchedaSedutaCoach: View {
                         }
                         if corsa {
                             Button { invia(s) } label: {
-                                Label(invio ? "Invio…" : s.garminStato.str == "inviato" && !s.garminDaInviare.vero ? "Già sull'orologio · invia di nuovo" : s.garminStato.str == "errore" ? "Errore: riprova l'invio" : "Invia al Garmin", systemImage: "applewatch.radiowaves.left.and.right")
+                                Label(invio ? "Invio…" : s.garminStato.str == "inviato" && !s.garminDaInviare.vero ? "Già sull'orologio · invia di nuovo" : s.garminStato.str == "in coda" && !s.garminDaInviare.vero ? "In arrivo su Garmin · invia di nuovo" : s.garminStato.str == "errore" ? "Errore: riprova l'invio" : "Invia al Garmin", systemImage: "applewatch.radiowaves.left.and.right")
                                     .font(.headline).frame(maxWidth: .infinity).frame(height: 48)
                             }
                             .buttonStyle(.bordered)
