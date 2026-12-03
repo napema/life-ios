@@ -238,7 +238,10 @@ final class Archivio: ObservableObject {
                 var mappa = righe[t] ?? [:]
                 for r in pagina {
                     guard let id = r.id.str, !inAttesa.contains("\(t)|\(id)") else { continue }
-                    mappa[id] = Tempo.normalizza(r)
+                    // la sovrapposizione di 2 minuti riporta righe già note: uguali non ridisegnano niente
+                    let n = Tempo.normalizza(r)
+                    if mappa[id] == n { continue }
+                    mappa[id] = n
                     cambiati = true
                     if t == "calendar_subscriptions" { eventiSporchi = true }
                 }
@@ -268,6 +271,7 @@ final class Archivio: ObservableObject {
             if pagina.count < 1000 { break }
             inizio += 1000
         }
+        guard tutti != eventiIcs else { return }
         eventiIcs = tutti
         tocca()
     }

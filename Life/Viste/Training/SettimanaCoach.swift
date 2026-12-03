@@ -276,6 +276,7 @@ struct SchedaSedutaCoach: View {
     @ObservedObject private var logica = Logica.s
     @State private var tapis: Bool?
     @State private var invio = false
+    @State private var esitoInvio: (ok: Bool, testo: String)?
     @State private var feedback = false
 
     var body: some View {
@@ -300,6 +301,7 @@ struct SchedaSedutaCoach: View {
                             if s.tipo.t != "palestra" {
                                 Button { modifica(s) } label: { Label("Modifica", systemImage: "slider.horizontal.3") }
                                 Button { esportaFIT(s) } label: { Label("Esporta il file .FIT", systemImage: "square.and.arrow.up") }
+                                Button { invia(s) } label: { Label("Invia di nuovo al Garmin", systemImage: "applewatch.radiowaves.left.and.right") }
                             }
                             Button {
                                 let n = tra("coach.spostaPiano", s.data, .n(1)).int ?? 0
@@ -367,8 +369,11 @@ struct SchedaSedutaCoach: View {
                 // Tapis / Fuori: km/h o min/km
                 if corsa && !s.passiEspansi.list.isEmpty {
                     Picker("Dove", selection: Binding(get: { suTapis }, set: { v in
+                        // toccare l'opzione già scelta non cambia niente: niente da reinviare
+                        guard v != suTapis else { return }
                         tapis = v
                         tra("coach.aggiornaSeduta", s.id, ["tapis": .bool(v), "garminDaInviare": .bool(true)])
+                        GarminBridge.inviaSubito(s.id.t)
                     })) {
                         Label("Tapis", systemImage: "figure.run.treadmill").tag(true)
                         Label("Fuori", systemImage: "sun.max.fill").tag(false)
@@ -417,15 +422,7 @@ struct SchedaSedutaCoach: View {
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { avvia(s, false) }
                             }
                         }
-                        if corsa {
-                            Button { invia(s) } label: {
-                                Label(invio ? "Invio…" : s.garminStato.str == "inviato" && !s.garminDaInviare.vero ? "Già sull'orologio · invia di nuovo" : s.garminStato.str == "in coda" && !s.garminDaInviare.vero ? "In arrivo su Garmin · invia di nuovo" : s.garminStato.str == "errore" ? "Errore: riprova l'invio" : "Invia al Garmin", systemImage: "applewatch.radiowaves.left.and.right")
-                                    .font(.headline).frame(maxWidth: .infinity).frame(height: 48)
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(invio)
-                            if let e = s.garminErrore.str, s.garminStato.str == "errore" { Text(e).font(.caption).foregroundStyle(Color(hex: "#FF453A")) }
-                        }
+                        if corsa { pulsanteGarmin(s) }
                         HStack(spacing: 10) {
                             Button {
                                 tocco()
@@ -535,13 +532,52 @@ struct SchedaSedutaCoach: View {
         "\(Tempo.settimanaBreve[Tempo.giornoSettimana(iso)]) \(Tempo.parti(iso).2)"
     }
 
+    /// Già su Garmin: una riga verde, niente pulsante (si reinvia dal menu ⋯). Altrimenti il pulsante,
+    /// e l'esito dell'invio resta scritto qui sotto, dentro la scheda.
+    @ViewBuilder
+    private func pulsanteGarmin(_ s: J) -> some View {
+        let stato = s.garminDaInviare.vero ? "da inviare" : (s.garminStato.str ?? "da inviare")
+        VStack(spacing: 6) {
+            if invio {
+                HStack(spacing: 8) { ProgressView(); Text("Invio a Garmin…") }
+                    .font(.headline).frame(maxWidth: .infinity).frame(height: 48)
+            } else if stato == "inviato" {
+                Label("Già su Garmin", systemImage: "checkmark.circle.fill")
+                    .font(.headline).foregroundStyle(Color(hex: "#30D158"))
+                    .frame(maxWidth: .infinity).frame(height: 48)
+                    .background(Color(hex: "#30D158").opacity(0.14), in: Capsule())
+            } else if stato == "in coda" {
+                Label("In arrivo su Garmin", systemImage: "clock.fill")
+                    .font(.headline).foregroundStyle(Color(hex: "#FF9F0A"))
+                    .frame(maxWidth: .infinity).frame(height: 48)
+                    .background(Color(hex: "#FF9F0A").opacity(0.14), in: Capsule())
+            } else {
+                Button { invia(s) } label: {
+                    Label(stato == "errore" ? "Riprova l'invio al Garmin" : "Invia al Garmin", systemImage: "applewatch.radiowaves.left.and.right")
+                        .font(.headline).frame(maxWidth: .infinity).frame(height: 48)
+                }
+                .buttonStyle(.bordered)
+            }
+            if let e = esitoInvio {
+                Text(e.testo).font(.footnote).foregroundStyle(e.ok ? Color.secondarioLife : Color(hex: "#FF453A"))
+                    .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+            } else if stato == "errore", let e = s.garminErrore.str {
+                Text(e).font(.footnote).foregroundStyle(Color(hex: "#FF453A")).multilineTextAlignment(.center).frame(maxWidth: .infinity)
+            }
+        }
+        .animation(.snappy, value: stato)
+        .animation(.snappy, value: invio)
+    }
+
     private func invia(_ s: J) {
         invio = true
+        esitoInvio = nil
         Task {
             let e = await GarminBridge.inviaSeduta(s)
             await MainActor.run {
                 invio = false
-                avviso(e.messaggio, errore: !e.ok)
+                esitoInvio = (e.ok, e.messaggio)
+                UINotificationFeedbackGenerator().notificationOccurred(e.ok ? .success : .error)
             }
         }
     }

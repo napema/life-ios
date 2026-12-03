@@ -347,7 +347,7 @@ final class Logica: ObservableObject {
     // non cambiano nulla, quindi si ricordano finché un dato non cambia e si rifanno in sottofondo,
     // così quando apri una mini-app i numeri ci sono già.
 
-    private static let scritture = try! NSRegularExpression(pattern: "^(imposta|cancella|alterna|elimina|salva|scrivi|aggiungi|cambia|modifica|ripara|ripristina|pianifica|scegli|togli|segna|sblocca|riancora|impara|migra|applica|chiudi|esegui|registra|conferma|assicura|rigenera|spunta|fai|dimentica|nuovoId|meta$|prepara|unisci|sposta|scambia|salta|fattaMinima|inCyclette|feedback|annulla)")
+    private static let scritture = try! NSRegularExpression(pattern: "^(imposta|cancella|alterna|elimina|salva|scrivi|aggiungi|cambia|modifica|ripara|ripristina|pianifica|scegli|togli|segna|sblocca|riancora|impara|migra|applica|chiudi|esegui|registra|conferma|assicura|rigenera|spunta|fai|dimentica|nuovoId|meta$|prepara|unisci|sposta|scambia|salta|fattaMinima|inCyclette|feedback|annulla|riconcilia)")
     private static var gia: [String: Bool] = [:]
     private static let serraturaPercorsi = NSLock()
 
@@ -612,16 +612,21 @@ final class Logica: ObservableObject {
         let scrivi: @convention(block) (String, String) -> Void = { [weak self] k, v in
             guard let self, self.generazione == mia else { return }
             self.serratura.lock()
-            self.memoria[k] = v
+            // lo stesso valore di prima non cambia niente: niente calcoli da buttare e rifare (ogni giro
+            // di sincronizzazione riscriveva le stesse chiavi e faceva ripartire 300 letture: scatti e flicker)
+            let uguale = self.memoria[k] == v
+            if !uguale { self.memoria[k] = v }
             self.serratura.unlock()
+            guard !uguale else { return }
             self.dimentica()
             self.salvaMemoriaPresto()
         }
         let togli: @convention(block) (String) -> Void = { [weak self] k in
             guard let self, self.generazione == mia else { return }
             self.serratura.lock()
-            self.memoria[k] = nil
+            let cera = self.memoria.removeValue(forKey: k) != nil
             self.serratura.unlock()
+            guard cera else { return }
             self.dimentica()
             self.salvaMemoriaPresto()
         }

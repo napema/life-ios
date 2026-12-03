@@ -324,20 +324,46 @@ struct BarraGestiFinanze: View {
     }
 }
 
-/// «Annulla» e gli avvisi stanno sopra qualsiasi mini-app.
-struct StratoAvvisi: ViewModifier {
+/// Gli avvisi stanno in una finestra sopra a tutto (anche sopra i fogli aperti), che non prende i tocchi.
+enum FinestraAvvisi {
+    private static var finestra: UIWindow?
+    @MainActor static func installa() {
+        guard finestra == nil, let scena = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        let w = UIWindow(windowScene: scena)
+        let h = UIHostingController(rootView: StratoBanner())
+        h.view.backgroundColor = .clear
+        w.rootViewController = h
+        w.windowLevel = .alert + 1
+        w.overrideUserInterfaceStyle = .dark
+        w.isUserInteractionEnabled = false
+        w.isHidden = false
+        finestra = w
+    }
+}
+
+private struct StratoBanner: View {
     @ObservedObject private var avvisi = Avvisi.s
+    var body: some View {
+        VStack {
+            if let a = avvisi.avviso {
+                AvvisoBanner(avviso: a)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .padding(.top, 8)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.spring(duration: 0.3), value: avvisi.avviso)
+    }
+}
+
+/// «Annulla» sta sopra qualsiasi mini-app; gli avvisi li disegna FinestraAvvisi.
+struct StratoAvvisi: ViewModifier {
     @ObservedObject private var annulla = Annulla.s
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .top) {
-                if let a = avvisi.avviso {
-                    AvvisoBanner(avviso: a)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        .padding(.top, 8)
-                }
-            }
+            .onAppear { FinestraAvvisi.installa() }
             .overlay(alignment: .bottom) {
                 if let e = annulla.etichetta {
                     HStack(spacing: 12) {
@@ -354,7 +380,6 @@ struct StratoAvvisi: ViewModifier {
                 }
             }
             .animation(.spring(duration: 0.3), value: annulla.etichetta)
-            .animation(.spring(duration: 0.3), value: avvisi.avviso)
     }
 }
 

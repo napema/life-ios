@@ -955,10 +955,14 @@ struct TrainingHubView: View {
                         Button { dettaglio = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { avvia(s, minima: true) } } label: { Label("Inizia la versione minima", systemImage: "play") }
                     }
                     if s.tipo.t != "palestra" {
-                        Button { inviaGarmin(s) } label: {
-                            Label(invioGarmin == s.id.t ? "Invio all'orologio…" : s.garminStato.str == "inviato" && !s.garminDaInviare.vero ? "Già sull'orologio · invia di nuovo" : "Manda all'orologio", systemImage: "applewatch.radiowaves.left.and.right")
+                        if s.garminStato.str == "inviato" && !s.garminDaInviare.vero && invioGarmin != s.id.t {
+                            Label("Già su Garmin", systemImage: "checkmark.circle.fill").foregroundStyle(Color(hex: "#30D158"))
+                        } else {
+                            Button { inviaGarmin(s) } label: {
+                                Label(invioGarmin == s.id.t ? "Invio a Garmin…" : "Invia al Garmin", systemImage: "applewatch.radiowaves.left.and.right")
+                            }
+                            .disabled(invioGarmin == s.id.t)
                         }
-                        .disabled(invioGarmin == s.id.t)
                         Button { esportaFIT(s) } label: { Label("Esporta il file .FIT", systemImage: "square.and.arrow.up") }
                         Button { dettaglio = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { builder = BuilderAperto(s: s, data: s.data.t) } } label: { Label("Modifica", systemImage: "slider.horizontal.3") }
                     }
