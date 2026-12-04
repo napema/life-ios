@@ -58,6 +58,8 @@ struct LifeApp: App {
                 Task { await Notifiche.s.controllaVassoio() }
                 Task { await AggiornaLogica.controlla() }
                 Task { await collegaWidget() }
+                // L'orologio: corse nuove coi giri, sedute da mandare, icone verdi solo se vero
+                Task { await GarminBridge.giro() }
             case .background:
                 Logica.s.visibile(false)
                 Archivio.s.ferma()

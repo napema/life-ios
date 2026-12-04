@@ -144,6 +144,13 @@ struct TrainingHubView: View {
         .modifier(MenuTitoloPiano(attivo: ["piano", "corsa", "settimana"].contains(scheda), scelta: $vistaPiano))
         .animation(.snappy, value: vistaPiano)
         .toolbar { barra }
+        // Aperto Training: le corse appena fatte arrivano da sole (e ogni 3 minuti finché resti qui)
+        .task {
+            while !Task.isCancelled {
+                await GarminBridge.giro()
+                try? await Task.sleep(nanoseconds: 180 * 1_000_000_000)
+            }
+        }
         .onReceive(RichiestaTraining.s.$azione) { a in
             // Dal calendario: Inizia, Modifica, file .FIT di una seduta
             guard let a else { return }
@@ -1055,7 +1062,7 @@ struct TrainingHubView: View {
     private func sincronizza() {
         sincronizzo = true
         Task {
-            let esito = await GarminBridge.sincronizzaCorse(giorni: 21)
+            let esito = await GarminBridge.giro(forza: true) ?? GarminBridge.Esito(ok: true, messaggio: "Sincronizzazione già in corso.")
             await MainActor.run {
                 sincronizzo = false
                 avviso(esito.messaggio, errore: !esito.ok)

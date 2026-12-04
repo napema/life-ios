@@ -8,6 +8,7 @@ import * as allenamentiAnalisi from '@atlas/allenamenti/analisi.js';
 import * as allenamentiCalcolo from '@atlas/allenamenti/calcolo.js';
 import * as allenamentiCoach from '@atlas/allenamenti/coach.js';
 import * as allenamentiRegole from '@atlas/allenamenti/regole.js';
+import * as allenamentiResoconto from '@atlas/allenamenti/resoconto.js';
 import * as allenamentiDati from '@atlas/allenamenti/dati.js';
 import * as allenamentiFit from '@atlas/allenamenti/fit.js';
 import * as allenamentiGarmin from '@atlas/allenamenti/garmin.js';
@@ -108,6 +109,7 @@ const L = {
     calcolo: allenamentiCalcolo,
     coach: allenamentiCoach,
     regole: allenamentiRegole,
+    resoconto: allenamentiResoconto,
     dati: allenamentiDati,
     /** Un dato della corsa già formattato: le etichette del sito contengono funzioni. */
     dato: (chiave, valore) => {

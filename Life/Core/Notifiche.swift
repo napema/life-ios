@@ -229,6 +229,7 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
             self.pianificaAttivita()
             let lavoro = Task { @MainActor in
                 await Archivio.s.sincronizza()
+                await GarminBridge.giro()
                 Archivio.s.salvaOra()
                 await self.controllaVassoio()
                 a.setTaskCompleted(success: true)

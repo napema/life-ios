@@ -710,6 +710,7 @@ struct FoglioCorsa: View {
     @ObservedObject private var logica = Logica.s
     @State private var quale = ""
     @State private var bozza: [String: J] = [:]
+    @State private var tuttiNumeri = false
     @Environment(\.dismiss) private var chiudi
 
     var body: some View {
@@ -724,7 +725,13 @@ struct FoglioCorsa: View {
                     Text("Corsa non trovata").foregroundStyle(Color.secondarioLife)
                 } else {
                     Pagina {
-                        SchedaCorsa(c: c) { p in cambia(p, salvata, c) }
+                        // Prima com'è andata, in parole; i numeri di Garmin sotto, chiusi
+                        ResocontoCorsaVista(r: tra("resoconto.resocontoCorsa", salvata.id))
+                        DisclosureGroup(isExpanded: $tuttiNumeri) {
+                            SchedaCorsa(c: c) { p in cambia(p, salvata, c) }.padding(.top, 8)
+                        } label: {
+                            Label("Tutti i numeri e i dettagli", systemImage: "list.number").font(.subheadline.weight(.medium))
+                        }
                         Button(role: .destructive) {
                             tra("dati.eliminaCorsa", salvata.id)
                             avviso("Corsa tolta.")

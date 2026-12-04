@@ -1,12 +1,9 @@
 import Foundation
 import SwiftUI
 
-// GarminSync.swift — Doppio motore Garmin reale (da OpenAthlete):
-// 1. Garmin Connect Personal API diretta (`personal.connectapi.garmin.com` da `garmin-personal-client.ts`)
-//    per scaricare le corse direttamente dal tuo Garmin Connect con Personal API Key!
-// 2. Intervals.icu (partner ufficiale Garmin, gratuito) per INVIARE allenamenti strutturati sull'Instinct 2 Solar
-//    e scaricare corse.
-// 3. Export .FIT nativo come backup offline.
+// GarminSync.swift — Life e l'orologio passano da Intervals.icu (partner ufficiale Garmin, gratuito):
+// le sedute vanno su (Intervals → Garmin Connect → orologio), le corse tornano giù (orologio → Garmin
+// Connect → Intervals → Life), coi giri per il resoconto. Il .FIT resta come riserva senza rete.
 
 enum GarminBridge {
     struct Esito {
@@ -16,48 +13,6 @@ enum GarminBridge {
 
     private static func authHeader(apiKey: String) -> String {
         "Basic \(Data("API_KEY:\(apiKey)".utf8).base64EncodedString())"
-    }
-
-    /// Scarica le corse direttamente da Garmin Connect Personal API (portato da OpenAthlete `garmin-personal-client.ts`).
-    static func sincronizzaGarminPersonal(giorni: Int = 30) async -> Esito {
-        let cred = tra("coach.credenzialiGarmin")
-        let key = cred.garminPersonalKey.t.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else {
-            return Esito(ok: false, messaggio: "Inserisci la Garmin Personal API Key.")
-        }
-        guard let tokenURL = URL(string: "https://personal.connectapi.garmin.com/personalapitoken-service/personal-api/personal-api-key/token") else {
-            return Esito(ok: false, messaggio: "URL Garmin non valido.")
-        }
-        var tReq = URLRequest(url: tokenURL)
-        tReq.httpMethod = "POST"
-        tReq.setValue("ApiKey \(key)", forHTTPHeaderField: "Authorization")
-        tReq.setValue("*/*", forHTTPHeaderField: "Accept")
-        do {
-            let (tData, tResp) = try await URLSession.shared.data(for: tReq)
-            guard let tHttp = tResp as? HTTPURLResponse, (200..<300).contains(tHttp.statusCode),
-                  let jwt = String(data: tData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !jwt.isEmpty else {
-                return Esito(ok: false, messaggio: "Garmin Personal API Key rifiutata o scaduta.")
-            }
-            let oggi = Tempo.oggi()
-            let da = Tempo.piuGiorni(oggi, -giorni)
-            guard let listURL = URL(string: "https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?start=0&limit=50&startDate=\(da)&endDate=\(oggi)&sortOrder=desc&excludeChildren=true") else {
-                return Esito(ok: false, messaggio: "URL attività non valido.")
-            }
-            var lReq = URLRequest(url: listURL)
-            lReq.httpMethod = "GET"
-            lReq.setValue("Bearer \(jwt)", forHTTPHeaderField: "Authorization")
-            lReq.setValue("*/*", forHTTPHeaderField: "Accept")
-            let (lData, lResp) = try await URLSession.shared.data(for: lReq)
-            guard let lHttp = lResp as? HTTPURLResponse, (200..<300).contains(lHttp.statusCode) else {
-                return Esito(ok: false, messaggio: "Errore download attività Garmin.")
-            }
-            let json = J.parse(lData)
-            let res = await MainActor.run { tra("coach.importaCorseIntervals", json) }
-            let nuove = res.nuove.int ?? 0
-            return Esito(ok: true, messaggio: nuove > 0 ? "Scaricate \(nuove) corse direttamente da Garmin Connect!" : "Corse Garmin già aggiornate.")
-        } catch {
-            return Esito(ok: false, messaggio: "Errore rete Garmin: \(error.localizedDescription)")
-        }
     }
 
     /// Invia una seduta strutturata all'Instinct 2 via Intervals.icu. Upsert per external_id: reinviare
@@ -153,20 +108,32 @@ enum GarminBridge {
         }
     }
 
-    /// Le corse dei prossimi 7 giorni mai inviate (o cambiate dopo l'invio) vanno sull'orologio da sole.
-    /// Una volta ogni 30 minuti al massimo, solo se Intervals.icu è configurato.
+    /// Il giro con l'orologio, da solo: all'apertura di Life, all'apertura di Training, ogni pochi minuti
+    /// e in sottofondo. 1) scarica le corse nuove (coi giri) e le abbina alle sedute; 2) manda all'orologio
+    /// le sedute dei prossimi 7 giorni mai inviate o cambiate; 3) rilegge da Intervals cosa c'è davvero
+    /// (icona verde solo se Garmin l'ha ricevuta). Al massimo uno ogni 3 minuti, se non è forzato.
     private static var ultimoGiro = Date.distantPast
+    private static var inCorso = false
     @MainActor
-    static func inviaAutomatico() {
-        guard Date().timeIntervalSince(ultimoGiro) > 1800 else { return }
-        let cred = tra("coach.credenzialiGarmin")
-        guard !cred.athleteId.t.isEmpty, !cred.apiKey.t.isEmpty else { return }
-        let lista = tra("regole.daInviareGarmin", .str(Tempo.oggi())).list
-        ultimoGiro = Date()
-        Task {
-            for s in lista.prefix(10) { _ = await inviaSeduta(s) }
-            await riconcilia()
+    static func inviaAutomatico() { Task { await giro() } }
+
+    @discardableResult
+    static func giro(forza: Bool = false) async -> Esito? {
+        let pronto = await MainActor.run { () -> Bool in
+            guard !inCorso, forza || Date().timeIntervalSince(ultimoGiro) > 180 else { return false }
+            let cred = tra("coach.credenzialiGarmin")
+            guard !cred.athleteId.t.isEmpty, !cred.apiKey.t.isEmpty else { return false }
+            inCorso = true
+            ultimoGiro = Date()
+            return true
         }
+        guard pronto else { return nil }
+        let esito = await sincronizzaCorse(giorni: 14)
+        let lista = await MainActor.run { tra("regole.daInviareGarmin", .str(Tempo.oggi())).list }
+        for s in lista.prefix(10) { _ = await inviaSeduta(s) }
+        await riconcilia()
+        await MainActor.run { inCorso = false }
+        return esito
     }
 
     /// Una seduta appena spostata (dal calendario): se è nei prossimi 7 giorni va subito sull'orologio.
@@ -180,16 +147,14 @@ enum GarminBridge {
         Task { _ = await inviaSeduta(s) }
     }
 
-    /// Scarica le corse da Garmin (usa Garmin Personal API se configurata, altrimenti Intervals.icu).
+    /// Scarica le corse da Intervals.icu (Garmin gliele manda da solo appena l'orologio sincronizza),
+    /// con i giri di quelle che Life non ha ancora per intero: servono al resoconto fase per fase.
     static func sincronizzaCorse(giorni: Int = 21) async -> Esito {
-        let cred = tra("coach.credenzialiGarmin")
-        if !cred.garminPersonalKey.t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return await sincronizzaGarminPersonal(giorni: giorni)
-        }
+        let cred = await MainActor.run { tra("coach.credenzialiGarmin") }
         let athleteId = cred.athleteId.t.trimmingCharacters(in: .whitespacesAndNewlines)
         let apiKey = cred.apiKey.t.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !athleteId.isEmpty, !apiKey.isEmpty else {
-            return Esito(ok: false, messaggio: "Configura Garmin Personal API Key o Intervals.icu.")
+            return Esito(ok: false, messaggio: "Configura Athlete ID e API Key di Intervals.icu.")
         }
 
         let oggi = Tempo.oggi()
@@ -208,9 +173,21 @@ enum GarminBridge {
                 return Esito(ok: false, messaggio: "Intervals.icu ha rifiutato la richiesta. Controlla chiavi.")
             }
             let json = J.parse(body)
-            let res = await MainActor.run { tra("coach.importaCorseIntervals", json) }
+            // i giri: solo per le corse che in Life non li hanno ancora
+            let daChiedere = await MainActor.run { tra("coach.corseDaDettagliare", json).list.map(\.t) }
+            var giri: [String: J] = [:]
+            for id in daChiedere {
+                guard let u = URL(string: "https://intervals.icu/api/v1/activity/\(id)/intervals") else { continue }
+                var r = URLRequest(url: u)
+                r.setValue(authHeader(apiKey: apiKey), forHTTPHeaderField: "Authorization")
+                if let ris = try? await URLSession.shared.data(for: r), (ris.1 as? HTTPURLResponse)?.statusCode == 200 {
+                    giri[id] = J.parse(ris.0)
+                }
+            }
+            let res = await MainActor.run { tra("coach.importaCorseIntervals", json, .obj(giri)) }
             let nuove = res.nuove.int ?? 0
-            return Esito(ok: true, messaggio: nuove > 0 ? "Sincronizzate \(nuove) nuove corse da Garmin." : "Corse già aggiornate.")
+            let aggiornate = res.aggiornate.int ?? 0
+            return Esito(ok: true, messaggio: nuove > 0 ? "Arrivate \(nuove) \(nuove == 1 ? "corsa nuova" : "corse nuove") da Garmin." : aggiornate > 0 && !giri.isEmpty ? "Corse aggiornate coi giri." : "Corse già aggiornate.")
         } catch {
             return Esito(ok: false, messaggio: "Errore rete: \(error.localizedDescription)")
         }
@@ -249,26 +226,21 @@ struct FoglioGarminSync: View {
                         .padding(11).background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
                 }
 
-                Blocco(eti: "2 · Garmin Connect Personal API", etiDx: "Diretto · da OpenAthlete") {
-                    Text("Opzionale: se hai una Personal API Key di Garmin Connect, Life scarica le attività direttamente da personal.connectapi.garmin.com senza intermediari.")
-                        .font(.footnote).foregroundStyle(Color.secondarioLife)
-                    SecureField("Garmin Personal API Key", text: $garminPersonalKey)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .padding(11).background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
-                }
+                Text("Le corse tornano da sole: quando l'orologio sincronizza con Garmin Connect, Garmin le passa a Intervals.icu e Life le prende appena la apri (e ogni pochi minuti), coi giri per il resoconto.")
+                    .font(.footnote).foregroundStyle(Color.secondarioLife)
 
                 HStack(spacing: 10) {
                     PulsantePieno(testo: "Salva chiavi", colore: Color(hex: "#0A84FF"), icona: "checkmark") {
-                        tra("coach.salvaCredenzialiGarmin", .str(athleteId), .str(apiKey), .str(garminPersonalKey))
+                        tra("coach.salvaCredenzialiGarmin", .str(athleteId), .str(apiKey), .str(""))
                         statoMsg = "Chiavi salvate nel tuo account."
                         errore = false
                         avviso("Chiavi Garmin salvate.")
                     }
                     PulsantePieno(testo: inCorso ? "Sync…" : "Scarica corse", colore: Color(hex: "#30D158"), icona: "arrow.triangle.2.circlepath") {
-                        tra("coach.salvaCredenzialiGarmin", .str(athleteId), .str(apiKey), .str(garminPersonalKey))
+                        tra("coach.salvaCredenzialiGarmin", .str(athleteId), .str(apiKey), .str(""))
                         sincronizza()
                     }
-                    .disabled(inCorso || (garminPersonalKey.isEmpty && (athleteId.isEmpty || apiKey.isEmpty)))
+                    .disabled(inCorso || athleteId.isEmpty || apiKey.isEmpty)
                 }
 
                 if !statoMsg.isEmpty {
@@ -291,7 +263,7 @@ struct FoglioGarminSync: View {
         inCorso = true
         statoMsg = ""
         Task {
-            let esito = await GarminBridge.sincronizzaCorse(giorni: 21)
+            let esito = await GarminBridge.giro(forza: true) ?? GarminBridge.Esito(ok: true, messaggio: "Sincronizzazione già in corso.")
             await MainActor.run {
                 inCorso = false
                 statoMsg = esito.messaggio

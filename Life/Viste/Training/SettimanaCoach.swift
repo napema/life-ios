@@ -353,6 +353,10 @@ struct SchedaSedutaCoach: View {
                         if corsa { iconaGarmin(s).font(.caption) }
                     }
                 }
+                // Fatta: prima di tutto com'è andata, contro quello che chiedeva il coach
+                if corsa && !daFare && s.statoLeggibile.t != "saltata" {
+                    ResocontoCorsaVista(r: tra("resoconto.resocontoSeduta", s.id))
+                }
                 // Il perché, in una frase
                 if let p = (s.perche.str ?? s.sottotitolo.str), !p.isEmpty {
                     Text(p).font(.body).foregroundStyle(Color.primary)
