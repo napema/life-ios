@@ -92,12 +92,16 @@ struct LifeApp: App {
     }
 }
 
+private struct VoceAdesso: Equatable {
+    let modulo: Modulo
+    let titolo: String
+    let sotto: String
+}
+
 /// Life è il contenitore: la sua barra porta alla giornata, alle app e alla ricerca.
 /// To do, Calendario e i moduli sono mini-app: ognuna si apre con la sua barra.
 struct Radice: View {
     var demo: String? = nil
-    @ObservedObject private var archivio = Archivio.s
-    @ObservedObject private var logica = Logica.s
     @ObservedObject private var notifiche = Notifiche.s
     @ObservedObject private var instradatore = Instradatore.s
     @ObservedObject private var fogli = Fogli.s
@@ -106,11 +110,9 @@ struct Radice: View {
     @State private var scheda = "oggi"
     @State private var impostazioni = false
     @State private var anteprimaWidget = false
+    @State private var adesso: VoceAdesso?
 
     var body: some View {
-        let _ = archivio.versione
-        let _ = logica.versione
-        let adesso = cosaAdesso()
         TabView(selection: $scheda) {
             Tab("Oggi", systemImage: "sun.max", value: "oggi") {
                 NavigationStack { Home() }
@@ -178,10 +180,16 @@ struct Radice: View {
                 instradatore.apri(url: u)
             }
         }
-        .onAppear(perform: applicaDemo)
+        .onAppear {
+            applicaDemo()
+            aggiornaAdesso()
+        }
+        .onReceive(Logica.s.$versione) { _ in aggiornaAdesso() }
+        .onReceive(Archivio.s.$versione) { _ in aggiornaAdesso() }
         // Ogni minuto il giorno può cambiare; i moduli lo sanno da qui
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
             Logica.s.battito()
+            aggiornaAdesso()
             Task { await AggiornaLogica.controlla() }
         }
         .task { await AggiornaLogica.controlla() }
@@ -191,15 +199,20 @@ struct Radice: View {
         Binding(get: { instradatore.aperta == nil ? b.wrappedValue : nil }, set: { b.wrappedValue = $0 })
     }
 
+    private func aggiornaAdesso() {
+        let nuovo = cosaAdesso()
+        if nuovo != adesso { adesso = nuovo }
+    }
+
     /// Quello che conta adesso, sopra la barra: la cosa in ritardo o il prossimo evento di oggi.
-    private func cosaAdesso() -> (modulo: Modulo, titolo: String, sotto: String)? {
-        if let v = logica.chiama("home.quadro").prio.list.first, let m = Modulo.di(v.modulo.t) {
-            return (m, v.nome.t, v.quando.str == "tardi" ? "In ritardo · \(m.nome)" : "Adesso · \(m.nome)")
+    private func cosaAdesso() -> VoceAdesso? {
+        if let v = Logica.s.chiama("home.quadro").prio.list.first, let m = Modulo.di(v.modulo.t) {
+            return VoceAdesso(modulo: m, titolo: v.nome.t, sotto: v.quando.str == "tardi" ? "In ritardo · \(m.nome)" : "Adesso · \(m.nome)")
         }
         let (da, a) = Tempo.intervallo(Tempo.oggi())
         let ora = Tempo.iso(Date())
         guard let e = Azioni.eventi(da: da, a: a).first(where: { !$0.all_day.vero && $0.end_at.t > ora }) else { return nil }
-        return (.calendario, e.summary.t, "Alle \(Tempo.oraRoma(e.start_at.str) ?? "")")
+        return VoceAdesso(modulo: .calendario, titolo: e.summary.t, sotto: "Alle \(Tempo.oraRoma(e.start_at.str) ?? "")")
     }
 
     private func applicaDemo() {

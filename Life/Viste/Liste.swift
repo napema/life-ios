@@ -149,6 +149,7 @@ struct VistaProgrammate: View {
 
 struct VistaListe: View {
     @ObservedObject private var archivio = Archivio.s
+    @ObservedObject private var statoArchivio = StatoArchivio.s
     @ObservedObject private var preferenze = Preferenze.s
     @State private var cerca = ""
 

@@ -140,12 +140,16 @@ struct VistaVassoio: View {
         }
     }
 
-    private func quando(_ iso: String?) -> String {
-        guard let iso, let d = ISO8601DateFormatter.conFrazioni.date(from: iso) ?? ISO8601DateFormatter().date(from: iso) else { return "" }
+    private static let fmtRelativo: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
         f.locale = Locale(identifier: "it_IT")
         f.unitsStyle = .short
-        return f.localizedString(for: d, relativeTo: Date())
+        return f
+    }()
+
+    private func quando(_ iso: String?) -> String {
+        guard let iso, let d = ISO8601DateFormatter.conFrazioni.date(from: iso) ?? ISO8601DateFormatter.senzaFrazioni.date(from: iso) else { return "" }
+        return Self.fmtRelativo.localizedString(for: d, relativeTo: Date())
     }
 
     /// La cartella dei file già visti (nella cache: iOS la svuota da solo se serve spazio).
@@ -286,6 +290,11 @@ extension ISO8601DateFormatter {
     static let conFrazioni: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    static let senzaFrazioni: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
         return f
     }()
 }

@@ -193,7 +193,7 @@ struct Home: View {
         let progressoOggi = totPunti > 0 ? Double(fattiPunti) / Double(totPunti) : 1.0
 
         return ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            LazyVStack(alignment: .leading, spacing: 22) {
                 // 1. Briefing del Life Coach: una frase chiara + anello unico della giornata
                 briefingCoach(
                     progresso: progressoOggi,
@@ -246,12 +246,20 @@ struct Home: View {
             .padding(.bottom, 40)
         }
         .background(sfondoAmbientale)
-        .navigationTitle(logica.chiama("home.saluto", .n(Calendar.current.component(.hour, from: ora))).t)
+        .navigationTitle(Self.saluto(ora: ora))
         .navigationSubtitle(dataLunga(oggi))
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar { BottoneImpostazioni() }
         .sheet(item: $taskAperto) { a in SchedaTask(idTask: a.task.id.t) }
-        .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { ora = $0 }
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { ora = $0 }
+    }
+
+    private static func saluto(ora: Date) -> String {
+        let h = Tempo.calRoma.component(.hour, from: ora)
+        if h >= 5 && h < 13 { return "Buongiorno" }
+        if h >= 13 && h < 18 { return "Buon pomeriggio" }
+        if h >= 18 && h < 22 { return "Buonasera" }
+        return "Buonanotte"
     }
 
     /// Sfondo calmo con leggerissimo alone morbido in alto (stile iOS 27 Liquid Glass / Domus).
@@ -304,7 +312,11 @@ struct Home: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.lineaLife.opacity(0.45), lineWidth: 0.5)
+        )
     }
 
     private func fraseCoach(

@@ -3,6 +3,7 @@ import SwiftUI
 /// Impostazioni dell'app iPhone (come SettingsView.tsx, senza ciò che esiste solo su Windows).
 struct VistaImpostazioni: View {
     @ObservedObject private var archivio = Archivio.s
+    @ObservedObject private var statoArchivio = StatoArchivio.s
     @ObservedObject private var preferenze = Preferenze.s
     @ObservedObject private var notifiche = Notifiche.s
     @ObservedObject private var ascolto = AscoltoPC.s

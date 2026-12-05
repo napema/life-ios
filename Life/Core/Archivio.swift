@@ -1,6 +1,15 @@
 import Foundation
 import SwiftUI
 
+/// Stato della sincronizzazione separato dai dati: aggiornare «in corso»/«fermo»/ora ogni 30 s
+/// non deve ridisegnare Home, Liste, Calendario e Radice.
+final class StatoArchivio: ObservableObject {
+    static let s = StatoArchivio()
+    @Published var stato: Archivio.StatoSync = .fermo
+    @Published var inCoda = 0
+    @Published var ultimaSync: Date?
+}
+
 /// Come src/data/db.ts + sync.ts: copia locale, coda delle modifiche, push e pull verso Supabase.
 /// L'app legge sempre da qui, anche offline. Vince l'ultima scrittura che arriva;
 /// le modifiche locali ancora in coda non vengono mai sovrascritte.
@@ -21,11 +30,29 @@ final class Archivio: ObservableObject {
 
     enum StatoSync: Equatable { case fermo, inCorso, offline, errore(String) }
 
-    /// Cresce a ogni scrittura: le schermate si ridisegnano.
+    /// Cresce SOLO a ogni modifica reale dei dati: le schermate non si ridisegnano a vuoto ogni 30 s.
     @Published private(set) var versione = 0
-    @Published private(set) var stato: StatoSync = .fermo
-    @Published private(set) var inCoda = 0
-    @Published private(set) var ultimaSync: Date?
+    var stato: StatoSync {
+        get { StatoArchivio.s.stato }
+        set {
+            let aggiorna = { if StatoArchivio.s.stato != newValue { StatoArchivio.s.stato = newValue } }
+            if Thread.isMainThread { aggiorna() } else { DispatchQueue.main.async(execute: aggiorna) }
+        }
+    }
+    var inCoda: Int {
+        get { StatoArchivio.s.inCoda }
+        set {
+            let aggiorna = { if StatoArchivio.s.inCoda != newValue { StatoArchivio.s.inCoda = newValue } }
+            if Thread.isMainThread { aggiorna() } else { DispatchQueue.main.async(execute: aggiorna) }
+        }
+    }
+    var ultimaSync: Date? {
+        get { StatoArchivio.s.ultimaSync }
+        set {
+            let aggiorna = { StatoArchivio.s.ultimaSync = newValue }
+            if Thread.isMainThread { aggiorna() } else { DispatchQueue.main.async(execute: aggiorna) }
+        }
+    }
 
     private var righe: [String: [String: J]] {
         get {
@@ -174,19 +201,21 @@ final class Archivio: ObservableObject {
         guard Rete.s.connesso else { return }
         inEsecuzione = true
         stato = .inCorso
+        var modificato = false
         do {
-            try await push()
-            try await pull()
+            let inviato = try await push()
+            let ricevuto = try await pull()
+            modificato = inviato || ricevuto
             stato = .fermo
             ultimaSync = Date()
-            Notifiche.s.riprogramma()
+            if modificato { Notifiche.s.riprogramma() }
         } catch {
             let e = error as NSError
             stato = e.domain == NSURLErrorDomain ? .offline : .errore(error.localizedDescription)
         }
         inEsecuzione = false
         inCoda = coda.count
-        salvaPresto()
+        if modificato { salvaPresto() }
         if ancora {
             ancora = false
             pianifica(1)
@@ -194,9 +223,9 @@ final class Archivio: ObservableObject {
     }
 
     @MainActor
-    private func push() async throws {
+    private func push() async throws -> Bool {
         let inviati = coda
-        guard !inviati.isEmpty else { return }
+        guard !inviati.isEmpty else { return false }
         for t in Self.tabelle {
             let ids = Set(inviati.filter { $0.hasPrefix("\(t)|") }.map { String($0.dropFirst(t.count + 1)) })
             guard !ids.isEmpty, let cols = Self.colonne[t] else { continue }
@@ -216,10 +245,11 @@ final class Archivio: ObservableObject {
         // Ciò che è arrivato in coda mentre si inviava resta per il prossimo giro
         coda.removeFirst(min(inviati.count, coda.count))
         inCoda = coda.count
+        return true
     }
 
     @MainActor
-    private func pull() async throws {
+    private func pull() async throws -> Bool {
         var cambiati = false
         for t in Self.tabelle {
             let cursore = cursori[t] ?? "1970-01-01T00:00:00Z"
@@ -232,14 +262,14 @@ final class Archivio: ObservableObject {
                 let enc = da.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? da
                 let pagina = try await Rete.s.righe(t, "select=*&updated_at=gt.\(enc)&order=updated_at.asc", da: inizio, a: inizio + 999)
                 if pagina.isEmpty { break }
+                let normalizzate = await Task.detached(priority: .utility) { pagina.map(Tempo.normalizza) }.value
                 // Il controllo della coda va fatto adesso, non a inizio giro: un tocco arrivato mentre
                 // la rete rispondeva verrebbe sovrascritto dalla copia vecchia del server
                 let inAttesa = Set(coda)
                 var mappa = righe[t] ?? [:]
-                for r in pagina {
-                    guard let id = r.id.str, !inAttesa.contains("\(t)|\(id)") else { continue }
+                for n in normalizzate {
+                    guard let id = n.id.str, !inAttesa.contains("\(t)|\(id)") else { continue }
                     // la sovrapposizione di 2 minuti riporta righe già note: uguali non ridisegnano niente
-                    let n = Tempo.normalizza(r)
                     if mappa[id] == n { continue }
                     mappa[id] = n
                     cambiati = true
@@ -258,7 +288,7 @@ final class Archivio: ObservableObject {
         }
 
         // Eventi di calendario .ics: finestra completa, se cambiati o ogni 15 minuti
-        guard eventiSporchi || Date().timeIntervalSince(eventiScaricati) > 15 * 60 else { return }
+        guard eventiSporchi || Date().timeIntervalSince(eventiScaricati) > 15 * 60 else { return cambiati }
         eventiSporchi = false
         eventiScaricati = Date()
         let daData = Tempo.iso(Date().addingTimeInterval(-31 * 86400))
@@ -267,13 +297,15 @@ final class Archivio: ObservableObject {
         var inizio = 0
         while true {
             let pagina = try await Rete.s.righe("calendar_events", "select=id,subscription_id,uid,summary,description,location,start_at,end_at,all_day,status&end_at=gte.\(enc)&order=start_at.asc", da: inizio, a: inizio + 999)
-            tutti += pagina.map(Tempo.normalizza)
+            let norm = await Task.detached(priority: .utility) { pagina.map(Tempo.normalizza) }.value
+            tutti += norm
             if pagina.count < 1000 { break }
             inizio += 1000
         }
-        guard tutti != eventiIcs else { return }
+        guard tutti != eventiIcs else { return cambiati }
         eventiIcs = tutti
         tocca()
+        return true
     }
 
     /// Chiede al server di riscaricare subito i calendari.

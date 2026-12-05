@@ -69,7 +69,7 @@ final class Misure {
         sentinella = true
         Thread.detachNewThread { [weak self] in
             while true {
-                Thread.sleep(forTimeInterval: 0.2)
+                Thread.sleep(forTimeInterval: 1.0)
                 let inviato = Date()
                 let fatto = DispatchSemaphore(value: 0)
                 DispatchQueue.main.async { fatto.signal() }
@@ -393,8 +393,8 @@ final class Logica: ObservableObject {
     func riscalda(tutte: Bool = false) {
         serratura.lock()
         let giro = giroRicordi
-        // Prima quelle che lo schermo sta mostrando vecchie, poi le altre usate di recente
-        let recenti = Array(ultimeLetture.sorted { $0.value > $1.value }.lazy.map(\.key).filter { !$0.percorso.hasPrefix("ui.") && (tutte || self.ricordati[$0] == nil) }.prefix(300))
+        // Prima quelle che lo schermo sta mostrando vecchie, poi le altre usate di recente (max 80 per non bloccare JSLock)
+        let recenti = Array(ultimeLetture.sorted { $0.value > $1.value }.lazy.map(\.key).filter { !$0.percorso.hasPrefix("ui.") && (tutte || self.ricordati[$0] == nil) }.prefix(80))
         let mostrate = Set(vecchi.keys)
         let daFare = recenti.filter { mostrate.contains($0) } + recenti.filter { !mostrate.contains($0) }
         let cerano = !mostrate.isEmpty
@@ -405,7 +405,7 @@ final class Logica: ObservableObject {
         }
         guard !riscaldoOra else { return }
         riscaldoOra = true
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             var rifatte = 0
             var cambiate = 0
             var ridisegnato = false
@@ -445,6 +445,8 @@ final class Logica: ObservableObject {
                     ridisegnato = true
                     DispatchQueue.main.async { self.ridisegna() }
                 }
+                // Lascia respiro al thread principale su JSLock tra un calcolo e l'altro
+                usleep(2000)
             }
             DispatchQueue.main.async {
                 self?.riscaldoOra = false
