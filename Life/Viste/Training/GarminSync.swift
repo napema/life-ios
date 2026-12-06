@@ -26,7 +26,7 @@ enum GarminBridge {
             return Esito(ok: false, messaggio: "Configura Athlete ID e API Key di Intervals.icu nelle impostazioni Garmin.")
         }
         let descrizione = tra("coach.testoIntervals", seduta).t
-        let nome = seduta.tapis.vero ? "\(seduta.titolo.t) (tapis)" : seduta.titolo.t
+        let nome = seduta.tapis.vero ? "\(seduta.titolo.t) (tapis)" : seduta.pista.vero ? "\(seduta.titolo.t) (pista)" : seduta.titolo.t
         let ora = seduta.ora.str ?? "08:00"
         guard let url = URL(string: "https://intervals.icu/api/v1/athlete/\(athleteId)/events/bulk?upsert=true") else {
             return Esito(ok: false, messaggio: "Athlete ID non valido.")
@@ -35,6 +35,7 @@ enum GarminBridge {
             "category": "WORKOUT",
             "start_date_local": "\(seduta.data.t)T\(ora):00",
             "type": "Run",
+            "indoor": seduta.tapis.vero,
             "name": nome,
             "description": descrizione,
             "external_id": "life-\(seduta.id.t)",

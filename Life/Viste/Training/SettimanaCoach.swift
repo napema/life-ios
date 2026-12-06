@@ -274,7 +274,7 @@ struct SchedaSedutaCoach: View {
     let esportaFIT: (J) -> Void
     @Environment(\.dismiss) private var chiudi
     @ObservedObject private var logica = Logica.s
-    @State private var tapis: Bool?
+    @State private var superficie: String?
     @State private var invio = false
     @State private var esitoInvio: (ok: Bool, testo: String)?
     @State private var feedback = false
@@ -322,7 +322,9 @@ struct SchedaSedutaCoach: View {
     @ViewBuilder
     private func contenuto(_ s: J) -> some View {
         let col = coloreCategoria(s.categoria)
-        let suTapis = tapis ?? s.tapis.vero
+        let modoAttuale = superficie ?? (s.tapis.vero ? "tapis" : s.pista.vero ? "pista" : "fuori")
+        let suTapis = modoAttuale == "tapis"
+        let suPista = modoAttuale == "pista"
         let corsa = s.tipo.t != "palestra"
         let daFare = s.statoLeggibile.t == "da fare"
         ScrollView {
@@ -370,20 +372,31 @@ struct SchedaSedutaCoach: View {
                 }
                 if !s.profilo.isNull { ProfileChartView(profilo: s.profilo, altezza: 54) }
 
-                // Tapis / Fuori: km/h o min/km
+                // Tapis / Fuori / Pista 400m: cambia tipo su Garmin (indoor vs outdoor + giri pista 400m)
                 if corsa && !s.passiEspansi.list.isEmpty {
-                    Picker("Dove", selection: Binding(get: { suTapis }, set: { v in
-                        // toccare l'opzione già scelta non cambia niente: niente da reinviare
-                        guard v != suTapis else { return }
-                        tapis = v
-                        tra("coach.aggiornaSeduta", s.id, ["tapis": .bool(v), "garminDaInviare": .bool(true)])
+                    Picker("Dove", selection: Binding(get: { modoAttuale }, set: { v in
+                        guard v != modoAttuale else { return }
+                        superficie = v
+                        let eTapis = v == "tapis"
+                        let ePista = v == "pista"
+                        tra("coach.aggiornaSeduta", s.id, [
+                            "tapis": .bool(eTapis),
+                            "pista": .bool(ePista),
+                            "lapMetri": ePista ? .n(400) : .null,
+                            "garminDaInviare": .bool(true),
+                        ])
                         GarminBridge.inviaSubito(s.id.t)
                     })) {
-                        Label("Tapis", systemImage: "figure.run.treadmill").tag(true)
-                        Label("Fuori", systemImage: "sun.max.fill").tag(false)
+                        Label("Tapis", systemImage: "figure.run.treadmill").tag("tapis")
+                        Label("Fuori", systemImage: "sun.max.fill").tag("fuori")
+                        Label("Pista", systemImage: "oval").tag("pista")
                     }
                     .pickerStyle(.segmented)
-                    passi(s, tapis: suTapis)
+                    passi(s, tapis: suTapis, pista: suPista)
+                    if !suTapis {
+                        let splits = tra("coach.splitPista", s).list
+                        if !splits.isEmpty { bloccoGiriPista(splits) }
+                    }
                 }
                 if !s.esercizi.list.isEmpty { esercizi(s) }
                 if let note = s.note.str, !note.isEmpty { blocco("Note") { Text(note).font(.subheadline) } }
@@ -466,20 +479,70 @@ struct SchedaSedutaCoach: View {
         }
     }
 
-    private func passi(_ s: J, tapis: Bool) -> some View {
+    private func passi(_ s: J, tapis: Bool, pista: Bool) -> some View {
         blocco("Step") {
             ForEach(Array(s.passiEspansi.list.enumerated()), id: \.offset) { _, p in
+                let lapM = p.lapMetri.int ?? (pista ? (s.lapMetri.int ?? 400) : 0)
+                let lapS: Int? = p.lapSec.int ?? (lapM > 0 && p.passoSec.d > 0 ? Int((p.passoSec.d * Double(lapM) / 1000.0).rounded()) : nil)
                 HStack(spacing: 10) {
-                    RoundedRectangle(cornerRadius: 2).fill(colorePasso(p.intensita.t)).frame(width: 4, height: 30)
-                    VStack(alignment: .leading, spacing: 1) {
+                    RoundedRectangle(cornerRadius: 2).fill(colorePasso(p.intensita.t)).frame(width: 4, height: 32)
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(p.nome.str ?? "Blocco").font(.subheadline.weight(.medium))
-                        Text(p.tipo.t == "distanza" ? "\(p.metri.int ?? 0) m" : tra("coach.mmss", p.secondi).t).font(.caption).foregroundStyle(Color.secondarioLife)
+                        HStack(spacing: 6) {
+                            Text(p.tipo.t == "distanza" ? "\(p.metri.int ?? 0) m" : tra("coach.mmss", p.secondi).t)
+                            if let fcMax = p.fcMax.int, fcMax > 0 {
+                                Label("≤\(fcMax)", systemImage: "heart.fill")
+                                    .foregroundStyle(Color(hex: "#FF453A"))
+                            } else if let z = p.zonaFC.str, !z.isEmpty {
+                                Text(z)
+                            }
+                        }
+                        .font(.caption).foregroundStyle(Color.secondarioLife)
                     }
                     Spacer()
-                    if tapis {
-                        if p.kmh.vero { Text(kmhTesto(p.kmh.d)).font(.subheadline.weight(.semibold)).monospacedDigit() }
-                    } else if p.passoSec.vero {
-                        Text("\(tra("coach.mmss", p.passoSec).t)/km").font(.subheadline.weight(.semibold)).monospacedDigit()
+                    VStack(alignment: .trailing, spacing: 1) {
+                        if tapis {
+                            if p.kmh.vero { Text(kmhTesto(p.kmh.d)).font(.subheadline.weight(.semibold)).monospacedDigit() }
+                        } else if p.passoSec.vero {
+                            Text("\(tra("coach.mmss", p.passoSec).t)/km").font(.subheadline.weight(.semibold)).monospacedDigit()
+                        }
+                        if !tapis, let ls = lapS, lapM > 0 {
+                            Text("\(tra("coach.mmss", .n(ls)).t) / \(lapM)m")
+                                .font(.caption2.weight(.semibold)).monospacedDigit()
+                                .foregroundStyle(Color(hex: "#FF9500"))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func bloccoGiriPista(_ splits: [J]) -> some View {
+        blocco("Giri pista sul Garmin (400 m)") {
+            ForEach(Array(splits.enumerated()), id: \.offset) { _, x in
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("\(x.nome.t): \(x.giri.int ?? 0) × \(x.lapMetri.int ?? 400) m\(x.restoMetri.int ?? 0 > 0 ? " + \(x.restoMetri.int ?? 0) m" : "")")
+                            .font(.subheadline.weight(.semibold)).monospacedDigit()
+                        Spacer()
+                        if let ls = x.lapSec.int {
+                            Text("\(tra("coach.mmss", .n(ls)).t)/lap")
+                                .font(.caption.weight(.bold)).monospacedDigit()
+                                .foregroundStyle(Color(hex: "#FF9500"))
+                        }
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(Array(x.splits.list.enumerated()), id: \.offset) { _, g in
+                                VStack(spacing: 1) {
+                                    Text("\(g.metri.int ?? 0)m").font(.caption2).foregroundStyle(Color.secondarioLife)
+                                    Text(g.cumulSec.int != nil ? tra("coach.mmss", g.cumulSec).t : "—")
+                                        .font(.caption.weight(.semibold)).monospacedDigit()
+                                }
+                                .padding(.horizontal, 9).padding(.vertical, 6)
+                                .background(Color.sfondoLife, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                        }
                     }
                 }
             }
