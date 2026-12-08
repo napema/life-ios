@@ -27,18 +27,41 @@ struct Fornitore: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<VoceWidget>) -> Void) {
         Task {
-            var dati = await ClienteWidget.scarica()
-            if dati == nil { dati = ClienteWidget.cache }
             let ora = Date()
-            var voci = [VoceWidget(date: ora, dati: dati)]
+            let recente = ClienteWidget.azioneRecente
+            var dati: DatiWidget?
+            if recente, let c = ClienteWidget.cache {
+                // Subito dopo una spunta dal widget: risponde in <5ms con la cache locale (animazione istantanea)
+                dati = c
+            } else {
+                dati = await ClienteWidget.scarica() ?? ClienteWidget.cache
+            }
+
+            var voci: [VoceWidget] = []
+            let datiPuliti = dati.map { ClienteWidget.senzaCompletati($0) }
+            if let d = dati, d.task.contains(where: { $0.completato == true }), let puliti = datiPuliti {
+                // Frame 1 (subito): spunta piena + barrato stile Apple Promemoria
+                voci.append(VoceWidget(date: ora, dati: d))
+                // Frame 2 (+0.9s): il task esce dolcemente e il contatore scende
+                voci.append(VoceWidget(date: ora.addingTimeInterval(0.9), dati: puliti))
+            } else {
+                voci.append(VoceWidget(date: ora, dati: datiPuliti))
+            }
+
             // Quando un evento di oggi comincia o finisce, il widget cambia da solo
-            for orario in Set((dati?.eventi ?? []).flatMap { [$0.inizio, $0.fine] }.compactMap { $0 }) {
+            let cal = Calendar.current
+            for orario in Set((datiPuliti?.eventi ?? []).flatMap { [$0.inizio, $0.fine] }.compactMap { $0 }) {
                 let p = orario.split(separator: ":").compactMap { Int($0) }
-                guard p.count == 2, let d = Calendar.current.date(bySettingHour: p[0], minute: p[1], second: 0, of: ora), d > ora else { continue }
-                voci.append(VoceWidget(date: d, dati: dati))
+                guard p.count == 2, let d = cal.date(bySettingHour: p[0], minute: p[1], second: 0, of: ora), d > ora.addingTimeInterval(2) else { continue }
+                voci.append(VoceWidget(date: d, dati: datiPuliti))
+            }
+            // Mezzanotte: cambia giorno subito senza restare fermo a ieri
+            if let domani = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: ora)), domani > ora {
+                voci.append(VoceWidget(date: domani, dati: datiPuliti))
             }
             voci.sort { $0.date < $1.date }
-            completion(Timeline(entries: voci, policy: .after(ora.addingTimeInterval(15 * 60))))
+            let prossimoAgg = recente ? ora.addingTimeInterval(90) : ora.addingTimeInterval(15 * 60)
+            completion(Timeline(entries: voci, policy: .after(prossimoAgg)))
         }
     }
 }

@@ -52,24 +52,48 @@ private func oraAdesso(_ data: Date) -> String {
     return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
 }
 
+private func giornoISO(_ data: Date) -> String {
+    let c = Calendar.current.dateComponents([.year, .month, .day], from: data)
+    return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 1, c.day ?? 1)
+}
+
 extension DatiWidget {
     func eventiDavanti(_ data: Date) -> [Evento] {
+        let g = giornoISO(data)
         let ora = oraAdesso(data)
-        return eventi.filter { ($0.fine ?? "99") > ora }
+        if g == oggi {
+            return eventi.filter { ($0.fine ?? "99") > ora }
+        }
+        // Se la cache è di ieri (mezzanotte appena passata), mostra gli eventi di `prossimi` di oggi reale
+        return prossimi.filter { $0.data == g && ($0.fine ?? "99") > ora }
     }
 
     func prossimiDavanti(_ data: Date) -> [Evento] {
+        let g = giornoISO(data)
         let ora = oraAdesso(data)
-        return prossimi.filter { $0.data != oggi || ($0.fine ?? "99") > ora }
+        return prossimi.filter { ($0.data ?? oggi) > g || (($0.data ?? oggi) == g && ($0.fine ?? "99") > ora) }
     }
 
     /// Il prossimo di oggi: se ora sei dentro un evento, quello che comincia quando finisce.
     func prossimoDiOggi(_ data: Date) -> Evento? {
         let ora = oraAdesso(data)
-        let conOra = eventi.filter { $0.inizio != nil }
+        let oggiEv = eventiDavanti(data)
+        let conOra = oggiEv.filter { $0.inizio != nil }
         let finiscono = conOra.filter { ($0.inizio ?? "") <= ora && ($0.fine ?? "") > ora }.compactMap(\.fine)
         let da = finiscono.max() ?? ora
         return conOra.filter { ($0.inizio ?? "") >= da }.min { ($0.inizio ?? "") < ($1.inizio ?? "") }
+    }
+
+    func giornoSettimanaPer(_ data: Date) -> String {
+        if giornoISO(data) == oggi { return giornoSettimana }
+        let nomi = ["domenica", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato"]
+        let w = Calendar.current.component(.weekday, from: data) - 1
+        return nomi.indices.contains(w) ? nomi[w] : giornoSettimana
+    }
+
+    func numeroGiornoPer(_ data: Date) -> String {
+        if giornoISO(data) == oggi { return numeroGiorno }
+        return String(Calendar.current.component(.day, from: data))
     }
 
     var giornoSettimana: String { titolo.split(separator: " ").first.map(String.init) ?? "" }
@@ -114,29 +138,53 @@ struct RigaEventoWidget: View {
 struct RigaTaskWidget: View {
     let t: DatiWidget.Task
     var misura: CGFloat = 13
+    private var fatto: Bool { t.completato == true }
     var body: some View {
-        HStack(spacing: 7) {
-            if let id = t.id {
+        HStack(spacing: 8) {
+            if let id = t.id, !fatto {
                 Button(intent: CompletaTaskIntent(id: id)) { cerchio }.buttonStyle(.plain)
             } else {
                 cerchio
             }
             Link(destination: LinkLife.task(t.id)) {
                 HStack(spacing: 4) {
-                    Text(t.titolo).font(.system(size: misura)).foregroundStyle(t.inRitardo == true ? Color.red : Color.primary).lineLimit(1)
+                    Text(t.titolo)
+                        .font(.system(size: misura))
+                        .strikethrough(fatto, color: .secondary)
+                        .foregroundStyle(fatto ? Color.secondary : (t.inRitardo == true ? Color.red : Color.primary))
+                        .lineLimit(1)
                     Spacer(minLength: 0)
-                    if let o = t.ora { Text(o).font(.system(size: misura - 2, weight: .medium)).monospacedDigit().foregroundStyle(.secondary) }
+                    if let o = t.ora {
+                        Text(o)
+                            .font(.system(size: misura - 2, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             .buttonStyle(.plain)
         }
+        .opacity(fatto ? 0.55 : 1)
+        .transition(.opacity.combined(with: .scale(scale: 0.96)))
     }
+    @ViewBuilder
     private var cerchio: some View {
-        Circle()
-            .strokeBorder(t.inRitardo == true ? Color.red : coloreWidget(t.colore), lineWidth: 1.5)
-            .frame(width: misura + 4, height: misura + 4)
-            .contentShape(Rectangle().inset(by: -5))
-            .widgetAccentable()
+        let col = t.inRitardo == true ? Color.red : coloreWidget(t.colore, .blue)
+        Group {
+            if fatto {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: misura + 4, weight: .semibold))
+                    .foregroundStyle(col)
+                    .contentTransition(.symbolEffect(.replace))
+            } else {
+                Circle()
+                    .strokeBorder(col, lineWidth: 1.6)
+                    .frame(width: misura + 4, height: misura + 4)
+            }
+        }
+        .frame(width: misura + 4, height: misura + 4)
+        .contentShape(Rectangle().inset(by: -6))
+        .widgetAccentable()
     }
 }
 
@@ -162,11 +210,12 @@ struct DaCollegareWidget: View {
 
 private struct GiornoGrande: View {
     let d: DatiWidget
+    var data: Date = Date()
     var misura: CGFloat = 30
     var body: some View {
         VStack(alignment: .leading, spacing: -2) {
-            Text(d.giornoSettimana.uppercased()).font(.system(size: 11, weight: .bold)).foregroundStyle(.red).widgetAccentable()
-            Text(d.numeroGiorno).font(.system(size: misura, weight: .bold))
+            Text(d.giornoSettimanaPer(data).uppercased()).font(.system(size: 11, weight: .bold)).foregroundStyle(.red).widgetAccentable()
+            Text(d.numeroGiornoPer(data)).font(.system(size: misura, weight: .bold))
         }
     }
 }
@@ -184,11 +233,11 @@ struct VistaOggiWidget: View {
             switch famiglia {
             case .systemSmall:
                 VStack(alignment: .leading, spacing: 5) {
-                    GiornoGrande(d: d)
+                    GiornoGrande(d: d, data: v.date)
                     if eventi.isEmpty, d.task.isEmpty { Vuoto(testo: "Niente in programma") }
                     ForEach(eventi.prefix(2), id: \.self) { RigaEventoWidget(e: $0, oggi: d.oggi, misura: 12) }
                     if eventi.count < 2 {
-                        ForEach(d.task.prefix(2 - eventi.count), id: \.self) { RigaTaskWidget(t: $0, misura: 12) }
+                        ForEach(d.task.prefix(2 - eventi.count), id: \.idStabile) { RigaTaskWidget(t: $0, misura: 12) }
                     }
                     Spacer(minLength: 0)
                 }
@@ -196,14 +245,15 @@ struct VistaOggiWidget: View {
             case .systemMedium:
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading) {
-                        GiornoGrande(d: d)
+                        GiornoGrande(d: d, data: v.date)
                         Spacer(minLength: 0)
-                        Text("\(d.task.count) task").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        let rimasti = d.task.filter { $0.completato != true }.count
+                        Text("\(rimasti) task").font(.caption.weight(.medium)).foregroundStyle(.secondary).contentTransition(.numericText())
                     }
                     .frame(width: 72, alignment: .leading)
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(eventi.prefix(4), id: \.self) { RigaEventoWidget(e: $0, oggi: d.oggi, misura: 12) }
-                        ForEach(d.task.prefix(max(0, 4 - eventi.count)), id: \.self) { RigaTaskWidget(t: $0, misura: 13) }
+                        ForEach(d.task.prefix(max(0, 4 - eventi.count)), id: \.idStabile) { RigaTaskWidget(t: $0, misura: 13) }
                         if eventi.isEmpty, d.task.isEmpty { Vuoto(testo: "Niente oggi") }
                         Spacer(minLength: 0)
                     }
@@ -211,16 +261,17 @@ struct VistaOggiWidget: View {
             default:
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .bottom) {
-                        GiornoGrande(d: d, misura: 26)
+                        GiornoGrande(d: d, data: v.date, misura: 26)
                         Spacer()
-                        Text("\(d.eventi.count) eventi · \(d.task.count) task").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        let rimasti = d.task.filter { $0.completato != true }.count
+                        Text("\(eventi.count) eventi · \(rimasti) task").font(.caption.weight(.medium)).foregroundStyle(.secondary).contentTransition(.numericText())
                     }
                     Text("CALENDARIO").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).padding(.top, 4)
                     if eventi.isEmpty { Vuoto(testo: "Niente in calendario") }
                     ForEach(eventi.prefix(4), id: \.self) { RigaEventoWidget(e: $0, oggi: d.oggi) }
                     Text("DA FARE").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).padding(.top, 4)
                     if d.task.isEmpty { Vuoto(testo: "Tutto fatto") }
-                    ForEach(d.task.prefix(6), id: \.self) { RigaTaskWidget(t: $0) }
+                    ForEach(d.task.prefix(6), id: \.idStabile) { RigaTaskWidget(t: $0) }
                     Spacer(minLength: 0)
                 }
             }
@@ -260,14 +311,15 @@ struct VistaTodoWidget: View {
     var body: some View {
         if let d = v.dati {
             let quanti = famiglia == .systemSmall ? 4 : famiglia == .systemMedium ? 4 : 11
+            let rimasti = d.task.filter { $0.completato != true }.count
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("TO DO · OGGI").font(.system(size: 11, weight: .bold)).foregroundStyle(.green).widgetAccentable()
                     Spacer()
-                    Text("\(d.task.count)").font(.system(size: 15, weight: .bold))
+                    Text("\(rimasti)").font(.system(size: 15, weight: .bold)).contentTransition(.numericText())
                 }
                 if d.task.isEmpty { Vuoto(testo: "Tutto fatto") }
-                ForEach(d.task.prefix(quanti), id: \.self) { RigaTaskWidget(t: $0, misura: famiglia == .systemSmall ? 12 : 13) }
+                ForEach(d.task.prefix(quanti), id: \.idStabile) { RigaTaskWidget(t: $0, misura: famiglia == .systemSmall ? 12 : 13) }
                 if d.task.count > quanti { Text("+\(d.task.count - quanti)").font(.caption2).foregroundStyle(.secondary) }
                 Spacer(minLength: 0)
             }
@@ -286,7 +338,7 @@ struct VistaPromemoriaWidget: View {
     private var famiglia: WidgetFamily { forza ?? ambiente }
     var body: some View {
         if let d = v.dati {
-            let n = d.task.count
+            let n = d.task.filter { $0.completato != true }.count
             VStack(alignment: .leading, spacing: famiglia == .systemSmall ? 4 : 8) {
                 HStack {
                     Image(systemName: "list.bullet")
@@ -297,17 +349,17 @@ struct VistaPromemoriaWidget: View {
                         .widgetAccentable()
                     if famiglia != .systemSmall { Text("Oggi").font(.headline).foregroundStyle(.blue) }
                     Spacer()
-                    Text("\(n)").font(.system(size: 26, weight: .bold, design: .rounded))
+                    Text("\(n)").font(.system(size: 26, weight: .bold, design: .rounded)).contentTransition(.numericText())
                 }
                 if famiglia == .systemSmall { Text("Oggi").font(.headline).foregroundStyle(.blue) }
-                if n == 0 { Vuoto(testo: "Tutto fatto") }
+                if d.task.isEmpty { Vuoto(testo: "Tutto fatto") }
                 if famiglia == .systemMedium {
                     HStack(alignment: .top, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 7) { ForEach(d.task.prefix(3), id: \.self) { RigaTaskWidget(t: $0) } }
-                        VStack(alignment: .leading, spacing: 7) { ForEach(d.task.dropFirst(3).prefix(3), id: \.self) { RigaTaskWidget(t: $0) } }
+                        VStack(alignment: .leading, spacing: 7) { ForEach(d.task.prefix(3), id: \.idStabile) { RigaTaskWidget(t: $0) } }
+                        VStack(alignment: .leading, spacing: 7) { ForEach(d.task.dropFirst(3).prefix(3), id: \.idStabile) { RigaTaskWidget(t: $0) } }
                     }
                 } else {
-                    ForEach(d.task.prefix(famiglia == .systemSmall ? 2 : 9), id: \.self) { RigaTaskWidget(t: $0, misura: famiglia == .systemSmall ? 12.5 : 14) }
+                    ForEach(d.task.prefix(famiglia == .systemSmall ? 2 : 9), id: \.idStabile) { RigaTaskWidget(t: $0, misura: famiglia == .systemSmall ? 12.5 : 14) }
                 }
                 Spacer(minLength: 0)
             }
@@ -454,7 +506,7 @@ struct BloccoTodoWidget: View {
     @Environment(\.widgetFamily) private var ambiente
     private var famiglia: WidgetFamily { forza ?? ambiente }
     var body: some View {
-        let task = v.dati?.task ?? []
+        let task = (v.dati?.task ?? []).filter { $0.completato != true }
         Group {
             switch famiglia {
             case .accessoryInline:

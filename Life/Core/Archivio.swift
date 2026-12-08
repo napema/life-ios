@@ -74,6 +74,7 @@ final class Archivio: ObservableObject {
     private var eventiSporchi = true
     private var eventiScaricati = Date.distantPast
     private var salvataggio: DispatchWorkItem?
+    private var aggWidget: DispatchWorkItem?
     private var inEsecuzione = false
     private var ancora = false
     private var timerSync: Timer?
@@ -116,6 +117,137 @@ final class Archivio: ObservableObject {
         versione &+= 1
         Logica.s.datiCambiati()
         salvaPresto()
+        aggiornaWidgetPresto()
+    }
+
+    /// Aggiorna i widget di iOS direttamente dai dati locali (0 ms, sempre identici all'app, anche offline).
+    func aggiornaWidgetPresto() {
+        let sched = { [weak self] in
+            self?.aggWidget?.cancel()
+            let w = DispatchWorkItem { [weak self] in self?.aggiornaWidgetOra() }
+            self?.aggWidget = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
+        }
+        if Thread.isMainThread { sched() } else { DispatchQueue.main.async(execute: sched) }
+    }
+
+    func aggiornaWidgetOra() {
+        let esegui = {
+            let oggi = Tempo.oggi()
+            let domani = Tempo.piuGiorni(oggi, 1)
+            let (anno, mese, giorno) = Tempo.parti(oggi)
+            let primo = Tempo.ymd(anno, mese, 1)
+            let giorniMese = Tempo.giorniNelMese(anno, mese)
+            let ultimo = Tempo.ymd(anno, mese, giorniMese)
+            let sette = Tempo.piuGiorni(oggi, 7)
+            let finePeriodo = sette > ultimo ? sette : ultimo
+            let daPeriodo = primo < oggi ? primo : oggi
+            let (daIso, _) = Tempo.intervallo(daPeriodo)
+            let (_, aIso) = Tempo.intervallo(finePeriodo)
+
+            let progetti = Azioni.progetti
+            let chiaviColore: [String: String] = ["blue": "#0A84FF", "purple": "#AF52DE", "green": "#34C759", "orange": "#FF9500", "pink": "#FF2D55", "yellow": "#FFCC00", "gray": "#8E8E93"]
+            let hex: (String?) -> String = { c in
+                guard let c, !c.isEmpty else { return "#8E8E93" }
+                return c.hasPrefix("#") ? c : (chiaviColore[c.lowercased()] ?? "#8E8E93")
+            }
+            let nomiProg = Dictionary(uniqueKeysWithValues: progetti.map { ($0.id.t, $0.is_inbox.vero ? "In entrata" : $0.name.t) })
+            let colProg = Dictionary(uniqueKeysWithValues: progetti.map { ($0.id.t, hex($0.color.str)) })
+
+            let tasksOggi = Azioni.tasks
+                .filter { Azioni.inOggi($0, oggi) }
+                .sorted { x, y in
+                    let rx = Azioni.inRitardo(x, oggi), ry = Azioni.inRitardo(y, oggi)
+                    if rx != ry { return rx }
+                    let sx = x.evening.vero, sy = y.evening.vero
+                    if sx != sy { return !sx }
+                    let ox = Azioni.ora(x) ?? "99", oy = Azioni.ora(y) ?? "99"
+                    if ox != oy { return ox < oy }
+                    return Azioni.ordina(x, y)
+                }
+                .map { t in
+                    DatiWidget.Task(
+                        id: t.id.str,
+                        titolo: t.title.t.isEmpty ? "(senza titolo)" : t.title.t,
+                        ora: Azioni.ora(t),
+                        lista: t.project_id.str.flatMap { nomiProg[$0] },
+                        colore: t.project_id.str.flatMap { colProg[$0] } ?? "#0A84FF",
+                        inRitardo: Azioni.inRitardo(t, oggi),
+                        sera: t.evening.vero
+                    )
+                }
+
+            let sorgenti = Azioni.sorgenti
+            let nomeCal = Dictionary(uniqueKeysWithValues: sorgenti.map { ($0.id, $0.nome) })
+            let colCal = Dictionary(uniqueKeysWithValues: sorgenti.map { ($0.id, hex($0.colore)) })
+            let eventiRaw = Azioni.eventi(da: daIso, a: aIso)
+
+            var conEventi = Set<Int>()
+            var eventiOggi: [DatiWidget.Evento] = []
+            var eventiDomani: [DatiWidget.Evento] = []
+            var prossimi: [DatiWidget.Evento] = []
+
+            for e in eventiRaw {
+                guard let dStart = Tempo.dataRoma(e.start_at.str) else { continue }
+                let dEndRaw = Tempo.dataRoma(e.end_at.str) ?? dStart
+                let dEnd = e.all_day.vero ? max(dStart, Tempo.piuGiorni(dEndRaw, -1)) : dEndRaw
+                var cur = max(dStart, primo)
+                while cur <= min(dEnd, ultimo) {
+                    conEventi.insert(Tempo.parti(cur).2)
+                    cur = Tempo.piuGiorni(cur, 1)
+                }
+                let sid = e.subscription_id.t
+                let colore = e.colore.str.map(hex) ?? colCal[sid] ?? "#8E8E93"
+                let titolo = e.summary.t.isEmpty ? "(senza titolo)" : e.summary.t
+                let inizio = e.all_day.vero ? nil : Tempo.oraRoma(e.start_at.str)
+                let fine = e.all_day.vero ? nil : Tempo.oraRoma(e.end_at.str)
+                let cal = nomeCal[sid]
+                let luogo = e.location.str
+
+                if dStart <= oggi && dEnd >= oggi {
+                    eventiOggi.append(DatiWidget.Evento(id: e.id.str, titolo: titolo, inizio: inizio, fine: fine, colore: colore, calendario: cal, luogo: luogo, data: oggi, giorno: "Oggi"))
+                }
+                if dStart <= domani && dEnd >= domani {
+                    eventiDomani.append(DatiWidget.Evento(id: e.id.str, titolo: titolo, inizio: inizio, fine: fine, colore: colore, calendario: cal, luogo: luogo, data: domani, giorno: "Domani"))
+                }
+                if dStart >= oggi && dStart <= sette {
+                    let gLabel: String
+                    if dStart == oggi { gLabel = "Oggi" }
+                    else if dStart == domani { gLabel = "Domani" }
+                    else { gLabel = "\(Tempo.settimanaBreve[Tempo.giornoSettimana(dStart)].maiuscola) \(Tempo.parti(dStart).2)" }
+                    prossimi.append(DatiWidget.Evento(id: e.id.str, titolo: titolo, inizio: inizio, fine: fine, colore: colore, calendario: cal, luogo: luogo, data: dStart, giorno: gLabel))
+                }
+            }
+
+            let dati = DatiWidget(
+                oggi: oggi,
+                titolo: "\(Tempo.settimanaLunga[Tempo.giornoSettimana(oggi)].maiuscola) \(giorno) \(Tempo.mesiLunghi[max(0, mese - 1)].lowercased())",
+                mese: DatiWidget.Mese(
+                    nome: Tempo.mesiLunghi[max(0, mese - 1)].lowercased(),
+                    anno: anno,
+                    giorni: giorniMese,
+                    primoGiornoSettimana: (Tempo.giornoSettimana(primo) + 6) % 7,
+                    conEventi: conEventi.sorted()
+                ),
+                prossimi: prossimi,
+                eventi: eventiOggi,
+                domani: eventiDomani,
+                task: tasksOggi
+            )
+            ClienteWidget.salvaDaApp(dati)
+        }
+        if Thread.isMainThread { esegui() } else { DispatchQueue.main.async(execute: esegui) }
+    }
+
+    /// Applica subito nell'app i task spuntati dai widget mentre l'app era chiusa.
+    func applicaCompletatiDalWidget() {
+        let ids = ClienteWidget.completatiDalWidget()
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            if let t = riga("tasks", id), t.completed_at.isNull {
+                Azioni.completa(t)
+            }
+        }
     }
 
     // MARK: Persistenza

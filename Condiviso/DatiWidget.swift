@@ -88,6 +88,9 @@ struct DatiWidget: Codable {
         var colore: String?
         var inRitardo: Bool?
         var sera: Bool?
+        var completato: Bool?
+
+        var idStabile: String { id ?? "\(titolo)|\(ora ?? "")" }
     }
     struct Mese: Codable {
         var nome: String
@@ -180,25 +183,97 @@ enum ClienteWidget {
         }
     }
 
+    /// Task spuntati dal widget di recente (id → timestamp): impedisce al server lento di farli riapparire
+    /// e permette all'app di applicare subito la spunta all'apertura.
+    private static var completatiRecenti: [String: TimeInterval] {
+        get {
+            guard let f = GruppoLife.file("completati.json"), let d = try? Data(contentsOf: f),
+                  let m = try? JSONDecoder().decode([String: TimeInterval].self, from: d) else { return [:] }
+            let ora = Date().timeIntervalSince1970
+            return m.filter { ora - $0.value < 90 }
+        }
+        set {
+            guard let f = GruppoLife.file("completati.json"), let d = try? JSONEncoder().encode(newValue) else { return }
+            try? d.write(to: f, options: .atomic)
+        }
+    }
+
+    /// Timestamp dell'ultima spunta fatta dal widget: per 4 secondi la timeline usa la cache istantanea
+    /// senza bloccarsi su una GET lenta, rendendo l'animazione «fatto» immediata.
+    private static var ultimaAzioneWidget: TimeInterval {
+        get {
+            guard let f = GruppoLife.file("azione.txt"), let s = try? String(contentsOf: f, encoding: .utf8) else { return 0 }
+            return Double(s) ?? 0
+        }
+        set {
+            guard let f = GruppoLife.file("azione.txt") else { return }
+            try? String(newValue).write(to: f, atomically: true, encoding: .utf8)
+        }
+    }
+
+    static var azioneRecente: Bool {
+        Date().timeIntervalSince1970 - ultimaAzioneWidget < 4.0
+    }
+
+    /// Copia dei dati senza i task segnati `completato == true` (per il secondo frame dell'animazione).
+    static func senzaCompletati(_ dati: DatiWidget) -> DatiWidget {
+        var copia = dati
+        copia.task.removeAll { $0.completato == true }
+        return copia
+    }
+
+    /// Scrittura diretta dall'app Life (da Archivio locale): 0 ms, sempre identica all'app, anche offline.
+    static func salvaDaApp(_ datiIn: DatiWidget) {
+        var dati = datiIn
+        let bloccati = Set(coda).union(completatiRecenti.keys)
+        if !bloccati.isEmpty { dati.task.removeAll { $0.id.map(bloccati.contains) ?? false } }
+        salvaCache(dati)
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// ID dei task completati dal widget che l'app può applicare subito al rientro in primo piano.
+    static func completatiDalWidget() -> [String] {
+        Array(Set(coda).union(completatiRecenti.keys))
+    }
+
     static func scarica() async -> DatiWidget? {
         await svuotaCoda()
-        guard let url = indirizzo else { return nil }
-        var q = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        guard let base = indirizzo else { return nil }
+        // `?solo=ios` chiede al server solo task ed eventi (salta le 11 query Android di Pasti/Abitudini/Training)
+        var comp = URLComponents(url: base, resolvingAgainstBaseURL: false)
+        var items = comp?.queryItems ?? []
+        if !items.contains(where: { $0.name == "solo" }) { items.append(URLQueryItem(name: "solo", value: "ios")) }
+        comp?.queryItems = items
+        let url = comp?.url ?? base
+        var q = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         q.httpMethod = "GET"
-        guard let (d, _) = try? await URLSession.shared.data(for: q), var dati = try? decodifica.decode(DatiWidget.self, from: d) else { return nil }
-        let inAttesa = Set(coda)
-        dati.task.removeAll { $0.id.map(inAttesa.contains) ?? false }
+        guard let (d, resp) = try? await URLSession.shared.data(for: q),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              var dati = try? decodifica.decode(DatiWidget.self, from: d) else { return nil }
+        let bloccati = Set(coda).union(completatiRecenti.keys)
+        dati.task.removeAll { $0.id.map(bloccati.contains) ?? false }
         salvaCache(dati)
         return dati
     }
 
-    /// La spunta dal widget: sparisce subito, e al server arriva ora o al prossimo aggiornamento.
+    /// La spunta dal widget: segna subito «completato» (per animazione fluida stile Promemoria),
+    /// salva in cache e invia al server (con coda di riserva offline).
     static func completa(_ id: String) async {
+        let ora = Date().timeIntervalSince1970
+        var rec = completatiRecenti
+        rec[id] = ora
+        completatiRecenti = rec
+        ultimaAzioneWidget = ora
         if var dati = cache {
-            dati.task.removeAll { $0.id == id }
+            if let idx = dati.task.firstIndex(where: { $0.id == id }) {
+                dati.task[idx].completato = true
+            }
             salvaCache(dati)
         }
-        if await invia(id) == false { coda = coda + [id] }
+        // Invia al server; se fallisce o è offline resta in coda per il prossimo giro
+        if await invia(id) == false {
+            if !coda.contains(id) { coda = coda + [id] }
+        }
     }
 
     private static func svuotaCoda() async {
@@ -209,7 +284,7 @@ enum ClienteWidget {
 
     private static func invia(_ id: String) async -> Bool {
         guard let url = indirizzo, let corpo = try? JSONSerialization.data(withJSONObject: ["azione": "completa", "id": id]) else { return false }
-        var q = URLRequest(url: url, timeoutInterval: 12)
+        var q = URLRequest(url: url, timeoutInterval: 8)
         q.httpMethod = "POST"
         q.setValue("application/json", forHTTPHeaderField: "Content-Type")
         q.httpBody = corpo

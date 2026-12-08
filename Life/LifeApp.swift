@@ -52,8 +52,10 @@ struct LifeApp: App {
                 if let u = LinkLife.prendiInAttesa() { LinkLife.gestore?(u) }
                 Logica.s.visibile(true)
                 Logica.s.battito()
+                Archivio.s.applicaCompletatiDalWidget()
                 Archivio.s.segnaEventiSporchi()
                 Archivio.s.avvia()
+                Archivio.s.aggiornaWidgetPresto()
                 Notifiche.s.aggiornaPermesso()
                 Task { await Notifiche.s.controllaVassoio() }
                 Task { await AggiornaLogica.controlla() }
@@ -64,10 +66,10 @@ struct LifeApp: App {
                 Logica.s.visibile(false)
                 Archivio.s.ferma()
                 Archivio.s.salvaOra()
+                Archivio.s.aggiornaWidgetOra()
                 Logica.s.salvaMemoriaOra()
                 Notifiche.s.riprogramma()
                 Notifiche.s.pianificaAttivita()
-                WidgetCenter.shared.reloadAllTimelines()
             default:
                 break
             }
