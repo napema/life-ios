@@ -297,9 +297,8 @@ final class Logica: ObservableObject {
     @discardableResult
     func chiama(_ percorso: String, argomenti: [J]) -> J {
         guard Logica.eLettura(percorso) else {
-            dimentica()
             let r = esegui(percorso, argomenti)
-            dimentica()
+            dimenticaSubito()
             return r
         }
         let chiave = ChiaveLettura(percorso: percorso, argomenti: argomenti)
@@ -347,7 +346,7 @@ final class Logica: ObservableObject {
     // non cambiano nulla, quindi si ricordano finché un dato non cambia e si rifanno in sottofondo,
     // così quando apri una mini-app i numeri ci sono già.
 
-    private static let scritture = try! NSRegularExpression(pattern: "^(imposta|cancella|alterna|elimina|salva|scrivi|aggiungi|cambia|modifica|ripara|ripristina|pianifica|scegli|togli|segna|sblocca|riancora|impara|migra|applica|chiudi|esegui|registra|conferma|assicura|rigenera|spunta|fai|dimentica|nuovoId|meta$|prepara|unisci|sposta|scambia|salta|fattaMinima|inCyclette|feedback|annulla|riconcilia|importa)")
+    private static let scritture = try! NSRegularExpression(pattern: "^(imposta|cancella|alterna|elimina|salva|scrivi|aggiungi|cambia|modifica|aggiorna|crea|duplica|sostituisci|rimuovi|svuota|collega|scollega|invia|ripara|ripristina|pianifica|scegli|togli|segna|sblocca|riancora|impara|migra|applica|chiudi|esegui|registra|conferma|assicura|rigenera|spunta|fai|dimentica|nuovoId|meta$|prepara|unisci|sposta|scambia|salta|fattaMinima|inCyclette|feedback|annulla|riconcilia|importa)")
     private static var gia: [String: Bool] = [:]
     private static let serraturaPercorsi = NSLock()
 
@@ -372,6 +371,24 @@ final class Logica: ObservableObject {
         giroRicordi &+= 1
         serratura.unlock()
         riscaldaPresto(0.08)
+    }
+
+    /// Dopo una scrittura locale dell'utente: niente valori vecchi, ridisegno immediato di Training, Calendario e widget.
+    func dimenticaSubito() {
+        serratura.lock()
+        ricordati.removeAll(keepingCapacity: true)
+        vecchi.removeAll(keepingCapacity: true)
+        giroRicordi &+= 1
+        serratura.unlock()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.ridisegnoInAttesa?.cancel()
+            self.ridisegnoInAttesa = nil
+            self.ultimoRidisegno = Date()
+            self.versione &+= 1
+            self.riscaldaPresto(0.08)
+            Archivio.s.aggiornaWidgetPresto()
+        }
     }
 
     /// Dopo una scrittura dell'archivio: i moduli leggono anche da lì.
@@ -483,8 +500,10 @@ final class Logica: ObservableObject {
     /// Finito un giro: quel che resta vecchio non si mostra più (si ricalcola se serve).
     private func lasciaVecchi(_ giro: Int) {
         serratura.lock()
+        let cera = giroRicordi == giro && !vecchi.isEmpty
         if giroRicordi == giro { vecchi.removeAll() }
         serratura.unlock()
+        if cera { ridisegna() }
     }
 
     /// All'avvio: le letture della volta scorsa e, se è lo stesso giorno, anche i loro risultati.

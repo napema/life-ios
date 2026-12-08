@@ -81,8 +81,10 @@ struct VistaSettimanaCoach: View {
     @Binding var offset: Int
     let apri: (J) -> Void
     let foglio: (String) -> Void
+    @ObservedObject private var logica = Logica.s
 
     var body: some View {
+        let _ = logica.versione
         let w = tra("regole.settimana", .str(Tempo.oggi()), .n(offset))
         VStack(alignment: .leading, spacing: 14) {
             navigazione(w)
