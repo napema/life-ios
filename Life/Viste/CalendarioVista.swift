@@ -361,9 +361,28 @@ private struct GrigliaGiorni: View {
                     .onEnded { _ in altezzaInizio = nil }
             )
             .onAppear {
-                let h = max(0, minutiCalendario(Tempo.oraRoma(Date())) / 60 - 1)
-                lettore.scrollTo("ora\(min(h, 18))", anchor: .top)
+                centraSuOraAttuale(lettore)
             }
+            .task(id: quanti) {
+                try? await Task.sleep(for: .milliseconds(80))
+                centraSuOraAttuale(lettore)
+            }
+            .onChange(of: stato.ancora) { _, a in
+                if a == nil || a == Tempo.oggi() {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        centraSuOraAttuale(lettore, animato: true)
+                    }
+                }
+            }
+        }
+    }
+
+    private func centraSuOraAttuale(_ lettore: ScrollViewProxy, animato: Bool = false) {
+        let h = min(23, max(0, minutiCalendario(Tempo.oraRoma(Date())) / 60))
+        if animato {
+            withAnimation(.snappy) { lettore.scrollTo("ora\(h)", anchor: .center) }
+        } else {
+            lettore.scrollTo("ora\(h)", anchor: .center)
         }
     }
 

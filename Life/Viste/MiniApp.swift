@@ -38,21 +38,21 @@ final class Instradatore: ObservableObject {
         switch url.host() ?? "" {
         case "todo": apri(.todo)
         case "calendario": apri(.calendario)
-        // Task, eventi e movimenti si aprono dove sei, come fogli: niente giro per la mini-app.
-        // (Prima si apriva la mini-app e poi il foglio sopra: da un widget sfilavano più schermate.)
+        // Dai widget: apri sempre la mini-app giusta (To do, Calendario, Finanze) e il foglio sopra,
+        // così chiudendo il foglio resti dentro l'app invece di tornare alla Home di Life.
         case "nuovo-task":
+            apri(.todo)
             nuovoTask = true
         case "task":
-            if let id = parti.first { task = LinkTask(id: id) } else { apri(.todo) }
+            apri(.todo)
+            if let id = parti.first { task = LinkTask(id: id) }
         case "evento":
-            if let id = parti.first {
-                let giorno = parti.count > 1 ? parti[1] : Tempo.oggi()
-                StatoCalendario.s.ancora = giorno
-                evento = LinkEvento(id: id, giorno: giorno)
-            } else {
-                apri(.calendario)
-            }
+            let giorno = parti.count > 1 ? parti[1] : Tempo.oggi()
+            StatoCalendario.s.ancora = giorno
+            apri(.calendario)
+            if let id = parti.first { evento = LinkEvento(id: id, giorno: giorno) }
         case "finanze":
+            if let m = Modulo.di("finanze") { apri(m) }
             movimento = parti.first == "entrata" ? "in" : "out"
         case "modulo":
             if let id = parti.first, let m = Modulo.di(id) { apri(m) }
