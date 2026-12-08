@@ -108,6 +108,7 @@ final class Archivio: ObservableObject {
         inCoda = coda.count
         tocca()
         if tabella == "events" { Logica.s.eventiCambiati() }
+        if tabella == "reminders" || tabella == "tasks" || tabella == "events" { Notifiche.s.riprogrammaPresto() }
         if sincronizza { pianifica(0.4) }
     }
 

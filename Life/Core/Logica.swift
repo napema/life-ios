@@ -388,6 +388,7 @@ final class Logica: ObservableObject {
             self.versione &+= 1
             self.riscaldaPresto(0.08)
             Archivio.s.aggiornaWidgetPresto()
+            Notifiche.s.riprogrammaPresto()
         }
     }
 

@@ -175,16 +175,12 @@ struct Radice: View {
             fogli.apri(.movimento(nil, tipo, nil))
         }
         .onChange(of: notifiche.daAprire) { _, apri in
-            guard let apri else { return }
-            notifiche.daAprire = nil
-            // «tipo:resto» → life://tipo/resto: il task, l'evento (col suo giorno), la seduta, il modulo
-            if let due = apri.firstIndex(of: ":"), let u = URL(string: "life://\(apri[..<due])/\(apri[apri.index(after: due)...])") {
-                instradatore.apri(url: u)
-            }
+            gestisciNotifica(apri)
         }
         .onAppear {
             applicaDemo()
             aggiornaAdesso()
+            gestisciNotifica(notifiche.daAprire)
         }
         .onReceive(Logica.s.$versione) { _ in aggiornaAdesso() }
         .onReceive(Archivio.s.$versione) { _ in aggiornaAdesso() }
@@ -195,6 +191,15 @@ struct Radice: View {
             Task { await AggiornaLogica.controlla() }
         }
         .task { await AggiornaLogica.controlla() }
+    }
+
+    private func gestisciNotifica(_ apri: String?) {
+        guard let apri else { return }
+        notifiche.daAprire = nil
+        // «tipo:resto» → life://tipo/resto: il task, l'evento (col suo giorno), la seduta, il modulo
+        if let due = apri.firstIndex(of: ":"), let u = URL(string: "life://\(apri[..<due])/\(apri[apri.index(after: due)...])") {
+            instradatore.apri(url: u)
+        }
     }
 
     private func seFuori<T>(_ b: Binding<T?>) -> Binding<T?> {
