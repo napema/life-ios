@@ -443,9 +443,12 @@ struct FoglioRicariche: View {
     var body: some View {
         let oggi = Logica.s.chiama("ui.oggiISO")
         let r = fin("travasi.ricaricaLunedi", oggi)
-        let saldoCassa = fin("calcolo.saldoPocket", "cassa").d
+        // Dal 10 dicembre la Cassa ha tre buste: la settimana esce solo dalla vita, lo sforamento dalla riserva
+        let buste = fin("calcolo.conBuste").vero
+        let saldoCassa = fin("calcolo.saldoPocket", buste ? "cassa.vita" : "cassa").d
         let daIng = saldoCassa <= 0
-        let massimo = daIng ? fin("calcolo.saldoPocket", "ing").d : saldoCassa
+        let massimo = daIng ? fin("calcolo.saldoPocket", buste ? "cassa.riserva" : "ing").d : saldoCassa
+        let nomeRiserva = buste ? "Riserva" : "ING"
         let principale = fin("calcolo.saldoPocket", "principale").d
         let s = fin("calcolo.settimana", oggi)
         let sf = fin("calcolo.sforamenti", fin("calcolo.cicloDi", oggi))
@@ -453,25 +456,25 @@ struct FoglioRicariche: View {
             Form {
                 if quale == "ricaricaSett" {
                     Section {
-                        LabeledContent(daIng ? "ING" : "Cassa", value: euro(massimo))
+                        LabeledContent(daIng ? nomeRiserva : "Cassa", value: euro(massimo))
                         LabeledContent("Principale", value: euro(principale))
                     }
                     if daIng {
-                        Section { Text("Cassa vuota. La ricarica arriva da ING e viene contata come sforamento.").font(.footnote).foregroundStyle(arancioneAvviso) }
+                        Section { Text("Cassa vuota. La ricarica arriva dalla \(nomeRiserva) e viene contata come sforamento.").font(.footnote).foregroundStyle(arancioneAvviso) }
                     } else if saldoCassa < r.importo.d {
-                        Section { Text("In Cassa ci sono solo \(euro(saldoCassa)). Puoi trasferire quello che c'è, oppure prendere il resto da ING: quello sì conta come sforamento.").font(.footnote).foregroundStyle(arancioneAvviso) }
+                        Section { Text("In Cassa ci sono solo \(euro(saldoCassa)). Puoi trasferire quello che c'è, oppure prendere il resto dalla \(nomeRiserva): quello sì conta come sforamento.").font(.footnote).foregroundStyle(arancioneAvviso) }
                     }
                     Section {
                         CampoEuro(etichetta: "Trasferisci", testo: $testo)
                     } header: {
                         Text("Quota \(euro(r.quota)) × \(plurale(r.giorni, "giorno", "giorni")) fino al \(dataBreve(r.fino.t)) = \(euro(r.bersaglio)). In tasca \(euro(r.saldo)).").textCase(nil)
                     } footer: {
-                        Text("Dopo: \(daIng ? "ING" : "Cassa") \(euro(massimo - min(imp, massimo))) · Principale \(euro(principale + min(imp, massimo)))")
+                        Text("Dopo: \(daIng ? nomeRiserva : "Cassa") \(euro(massimo - min(imp, massimo))) · Principale \(euro(principale + min(imp, massimo)))")
                     }
                     Section {
                         Button(imp > 0 ? "Trasferisci \(euro(min(imp, massimo)))" : "Quanto?") {
                             let x = min(imp, massimo)
-                            fin("dati.salvaMovimento", ["id": .str(nuovoIdLogica("m")), "data": oggi, "tipo": daIng ? "extra" : "giro", "imp": .num(x), "pocket": daIng ? "ing" : "cassa", "pocketTo": "principale", "cat": nil, "sub": nil, "nota": daIng ? "Ricarica settimanale — Cassa vuota" : "Ricarica settimanale"])
+                            fin("dati.salvaMovimento", ["id": .str(nuovoIdLogica("m")), "data": oggi, "tipo": daIng ? "extra" : "giro", "imp": .num(x), "pocket": daIng && !buste ? "ing" : "cassa", "busta": .str(daIng ? "riserva" : "vita"), "pocketTo": "principale", "cat": nil, "sub": nil, "nota": daIng ? "Ricarica settimanale — Cassa vuota" : "Ricarica settimanale"])
                             fin("dati.segnaRicarica", oggi)
                             celebra("Settimana ricaricata")
                             chiudi()
@@ -486,10 +489,10 @@ struct FoglioRicariche: View {
                         Text("Restano \(plurale(s.giorniRimasti, "giorno", "giorni")) a lunedì. \(sf.n.d == 0 ? "Questo ciclo non hai ancora ricaricato." : "Questo ciclo hai già ricaricato \(plurale(sf.n, "volta", "volte")).")").font(.footnote).foregroundStyle(Color.secondarioLife)
                         Picker("Da dove", selection: $fonte) {
                             Text("Dalla Cassa").tag("cassa")
-                            Text("Da ING").tag("ing")
+                            Text(buste ? "Dalla Riserva" : "Da ING").tag("ing")
                         }
                         .pickerStyle(.segmented)
-                        Text(fonte == "ing" ? "Intacchi la riserva. Viene contato come sforamento." : imp > 0 ? "Anticipi la prossima settimana: lunedì avrai \(euro(max(0, s.budget.d - imp))) invece di \(euro(s.budget))." : "Nella Cassa ci sono \(euro(saldoCassa)).").font(.footnote).foregroundStyle(fonte == "ing" ? Color.pericoloLife : Color.secondarioLife)
+                        Text(fonte == "ing" ? "Stai usando la Riserva. Viene contato come sforamento." : imp > 0 ? "Anticipi la prossima settimana: lunedì avrai \(euro(max(0, s.budget.d - imp))) invece di \(euro(s.budget))." : "Nella Cassa ci sono \(euro(saldoCassa)).").font(.footnote).foregroundStyle(fonte == "ing" ? Color.pericoloLife : Color.secondarioLife)
                     }
                     Section {
                         CampoEuro(etichetta: "Importo", testo: $testo)
@@ -501,7 +504,7 @@ struct FoglioRicariche: View {
                         let ok = imp > 0 && perche.trimmingCharacters(in: .whitespaces).count >= 3
                         Button(ok ? "Ricarica \(euro(imp))" : imp > 0 ? "Scrivi perché, anche due parole" : "Quanto ti serve?") {
                             let motivo = perche.trimmingCharacters(in: .whitespaces)
-                            fin("dati.salvaMovimento", ["id": .str(nuovoIdLogica("m")), "data": oggi, "tipo": fonte == "cassa" ? "giro" : "extra", "imp": .num(imp), "pocket": .str(fonte), "pocketTo": "principale", "cat": nil, "sub": nil, "nota": .str(fonte == "cassa" ? "Anticipo — \(motivo)" : motivo)])
+                            fin("dati.salvaMovimento", ["id": .str(nuovoIdLogica("m")), "data": oggi, "tipo": fonte == "cassa" ? "giro" : "extra", "imp": .num(imp), "pocket": .str(buste ? "cassa" : fonte), "busta": .str(fonte == "ing" ? "riserva" : "vita"), "pocketTo": "principale", "cat": nil, "sub": nil, "nota": .str(fonte == "cassa" ? "Anticipo — \(motivo)" : motivo)])
                             avviso(fonte == "cassa" ? "Anticipo registrato." : "Sforamento registrato.")
                             chiudi()
                         }
@@ -644,7 +647,7 @@ struct FoglioLista: View {
                     }
                     if v.vista.t == "attesa" { Text("Ancora \(plurale(v.ore, "ora", "ore")).").font(.caption).foregroundStyle(Color.secondarioLife) }
                     RigaValore(etichetta: "quota del giorno", valore: "da \(euro(e.settimana.da)) a \(euro(e.settimana["a"]))", colore: e.settimana["a"].d <= 0 ? .pericoloLife : nil)
-                    RigaValore(etichetta: "minimo di ING", valore: "da \(euro(e.ing.da, tondo: true)) a \(euro(e.ing["a"], tondo: true))")
+                    RigaValore(etichetta: "minimo della Riserva", valore: "da \(euro(e.ing.da, tondo: true)) a \(euro(e.ing["a"], tondo: true))")
                     if !e.fondo.isNull { RigaValore(etichetta: "gap dell'obiettivo", valore: "da \(euro(e.fondo.da, tondo: true)) a \(euro(e.fondo["a"], tondo: true))") }
                     Label("Da dove escono, e se ha senso", systemImage: "chevron.right").font(.caption).foregroundStyle(accentoFinanze)
                 }
@@ -706,7 +709,7 @@ struct PesaVoce: View {
                     : "Adesso la razione scenderebbe a \(euro(sett["a"])) al giorno. Aspettando \(giorni(p.attesa)), il ciclo dopo scende solo da \(euro(stip.da)) a \(euro(stip["a"]))."
                 return ("Aspetta lo stipendio", t, accentoFinanze, "clock")
             case "stringi": return ("Si può, ma stringi", "Ti restano \(euro(sett["a"])) al giorno per \(giorni(sett.giorni)): sotto la soglia di \(euro(p.minima, tondo: true)).", arancioneAvviso, "exclamationmark.triangle")
-            case "riserva": return ("Solo dalla riserva", "Né la settimana né il prossimo ciclo reggono. Da ING il minimo previsto scende a \(euro(ing["a"], tondo: true)).", arancioneAvviso, "exclamationmark.triangle")
+            case "riserva": return ("Solo dalla riserva", "Né la settimana né il prossimo ciclo reggono. Stai usando la Riserva: il minimo previsto scende a \(euro(ing["a"], tondo: true)).", arancioneAvviso, "exclamationmark.triangle")
             default: return ("Non ora", "Nessuna fonte regge senza svuotare la settimana, la riserva o il Naso.", .pericoloLife, "exclamationmark.triangle")
             }
         }()
@@ -785,7 +788,7 @@ struct PesaVoce: View {
     }
 
     private func fonte(_ f: J) -> some View {
-        let nomi = ["settimana": "Dalla settimana", "stipendio": "Dopo lo stipendio", "ing": "Da ING", "fondo": "Dal Fondo"]
+        let nomi = ["settimana": "Dalla settimana", "stipendio": "Dopo lo stipendio", "desideri": "🎁 Dai Desideri", "ing": "🛡️ Dalla Riserva", "fondo": "Dal Fondo"]
         let tag = ["regge": "regge", "stretto": "stretto", "no": "non regge"]
         let scelta = p.consiglio.fonte == f.id
         let v = f.verdetto.t
@@ -989,7 +992,7 @@ struct FoglioCuscinetto: View {
         let c = fin("piano.cuscinetto", Logica.s.chiama("ui.oggiISO"))
         let punti = c.punti.list
         let grafico: [J] = punti.enumerated().map { i, p in ["quando": p.quando, "piano": p.saldo, "reale": i == 0 ? p.saldo : nil] }
-        return Foglio(titolo: "Cuscinetto ING") {
+        return Foglio(titolo: "🛡️ Riserva") {
             Form {
                 Section {
                     VStack(spacing: 4) {
@@ -1004,7 +1007,7 @@ struct FoglioCuscinetto: View {
                     RigaFin(titolo: "Minimo previsto", sotto: "dopo \(dopo) · \(glma(c.quando.t))", valore: euro(c.minimo))
                     RigaFin(titolo: "Sopra target", sotto: "poi non scende più sotto", valore: c.sopraDal.str.map { $0 == punti.first?.quando.t ? "già" : "dal \(glma($0))" } ?? "non nei 12 mesi")
                     if !c.prossimo.isNull { RigaFin(titolo: "Prossimo versamento", sotto: glm(c.prossimo.quando.t), valore: euro(c.prossimo.imp, tondo: true)) }
-                    RigaFin(titolo: "A regime", sotto: "la riga «Cuscinetto ING» del budget", valore: "\(euro(c.versamento, tondo: true)) a stipendio")
+                    RigaFin(titolo: "A regime", sotto: "la riga «Riserva» del budget", valore: "\(euro(c.versamento, tondo: true)) a stipendio")
                 }
                 if grafico.count > 1 {
                     Section("Dodici mesi") { GraficoFondo(punti: grafico, target: c.target.d) }
@@ -1025,7 +1028,7 @@ struct FoglioCuscinetto: View {
                 } header: {
                     Text("La proiezione")
                 } footer: {
-                    Text("Versamenti a ogni stipendio, entrate attese su ING, e le uscite che ci passano. Il target è un mese di spese fisse: se cambia il budget delle Fisse, cambia anche lui.")
+                    Text("Versamenti a ogni stipendio, entrate attese sulla Riserva, e le uscite che ci passano. Il target è un mese di spese fisse: se cambia il budget delle Fisse, cambia anche lui.")
                 }
                 if !c.fuori.list.isEmpty {
                     Section {
@@ -1591,7 +1594,7 @@ struct FoglioChiusura: View {
             Carta(padding: 12) {
                 RigaFin(titolo: "Vita", valore: "\(euro(p.vita.speso)) / \(euro(p.vita.budget))", coloreValore: p.vita.speso.d > p.vita.budget.d ? .pericoloLife : nil)
                 RigaFin(titolo: "Fuori piano", valore: "\(p.fuoriPiano.n.int ?? 0)\(p.fuoriPiano.n.vero ? " · \(euro(p.fuoriPiano.totale))" : "")", coloreValore: p.fuoriPiano.n.vero ? .pericoloLife : .successoLife)
-                RigaFin(titolo: "Ricariche ING", valore: "\(p.ricariche.n.int ?? 0)\(p.ricariche.n.vero ? " · \(euro(p.ricariche.totale))" : "")", coloreValore: p.ricariche.n.vero ? .pericoloLife : .successoLife)
+                RigaFin(titolo: "Prelievi dalla Riserva", valore: "\(p.ricariche.n.int ?? 0)\(p.ricariche.n.vero ? " · \(euro(p.ricariche.totale))" : "")", coloreValore: p.ricariche.n.vero ? .pericoloLife : .successoLife)
                 if !p.fondo.isNull {
                     RigaFin(titolo: "Fondo", valore: p.fondo.inLinea.vero ? "in linea" : "indietro di \(euro(-p.fondo.scarto.d))", coloreValore: p.fondo.inLinea.vero ? .successoLife : .pericoloLife)
                 }
@@ -1749,7 +1752,7 @@ struct ImpostazioniFinanze: View {
                     }
                     HStack {
                         Circle().fill(accentoFinanze).frame(width: 10, height: 10)
-                        Text("Cuscinetto ING").font(.subheadline)
+                        Text("Riserva").font(.subheadline)
                         Spacer()
                         CampoNumero(valore: p["b"].ing.d, unita: "€") { n in protetto { fin("ponte.profili", ["profili", .str(chiave), "b", "ing"], .num(max(0, n))) } }
                     }
@@ -1833,7 +1836,7 @@ struct ImpostazioniFinanze: View {
                 Carta(padding: 12) {
                     rigaSoglia("Fuori piano, sopra", soglie["fuoriPiano"]?.d ?? 0, "fuoriPiano", protetto)
                     rigaSoglia("Quota minima accettabile", soglie["quotaMinima"]?.d ?? 0, "quotaMinima", protetto)
-                    rigaSoglia("ING, minimo sotto cui avvisare", soglie["ingPrevistoMin"]?.d ?? 0, "ingPrevistoMin", protetto)
+                    rigaSoglia("Riserva, minimo sotto cui avvisare", soglie["ingPrevistoMin"]?.d ?? 0, "ingPrevistoMin", protetto)
                     RigaFin(titolo: "Minimo previsto adesso", sotto: ing.quando.t, valore: euro(ing.minimo, tondo: true))
                     Text("Avviso di categoria, a che punto del budget").font(.caption).foregroundStyle(Color.secondarioLife)
                     Picker("Avviso", selection: Binding(get: { soglie["catAvviso"]?.d ?? 0.85 }, set: { v in protetto { fin("ponte.soglia", "catAvviso", .num(v)) } })) {

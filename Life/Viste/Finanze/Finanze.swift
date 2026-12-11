@@ -57,7 +57,7 @@ func coloreCat(_ id: String?) -> Color {
     return Color(hex: c[id ?? ""] ?? "#8E8E93")
 }
 func nomePocket(_ id: String?) -> String {
-    ["principale": "Principale", "contanti": "Contanti", "cassa": "Cassa", "fisse": "Fisse", "ing": "ING", "fondo": "Fondo"][id ?? ""] ?? id ?? ""
+    ["principale": "Principale", "contanti": "Contanti", "cassa": "Cassa", "fisse": "Fisse", "ing": "ING", "fondo": "Fondo", "cassa.vita": "Cassa · vita", "cassa.riserva": "Riserva", "cassa.desideri": "Desideri", "invest": "Trade Republic"][id ?? ""] ?? id ?? ""
 }
 func etichettaTipo(_ t: String) -> String { fin("dati.TIPI")[t].nome.t }
 func testoDa(_ c: Double) -> String { c == 0 ? "" : String(format: "%.2f", c / 100).replacingOccurrences(of: ".", with: ",") }
@@ -235,7 +235,7 @@ struct FoglioFinanzeVista: View {
 
 // MARK: - Riepilogo
 
-private let notaPocket = ["principale": "spendibile", "contanti": "in tasca", "cassa": "parcheggio", "fisse": "addebiti automatici", "ing": "riserva · cuscinetto", "fondo": "obiettivo"]
+private let notaPocket = ["principale": "spendibile", "contanti": "in tasca", "cassa": "parcheggio", "fisse": "addebiti automatici", "ing": "riserva · cuscinetto", "fondo": "obiettivo", "invest": "VWCE · versati"]
 
 struct Riepilogo: View {
     private var fogli: Fogli { .s }
@@ -307,14 +307,14 @@ struct Riepilogo: View {
                     Text("\(plurale(fp.giorniSenza, "giorno", "giorni")) senza fuori piano").font(.subheadline).foregroundStyle(Color.successoLife)
                 } else {
                     ForEach(fp.voci.list.prefix(5), id: \.id) { m in
-                        rigaElenco(data: gm(m.data.t), nome: m.nota.str ?? "—", nota: m.daRiserva.vero ? "da ING" : nil, cifra: euro(fin("calcolo.importoEffettivo", m))) { fogli.apri(.dettaglio(m.id.t)) }
+                        rigaElenco(data: gm(m.data.t), nome: m.nota.str ?? "—", nota: m.daRiserva.vero ? "dalla Riserva" : nil, cifra: euro(fin("calcolo.importoEffettivo", m))) { fogli.apri(.dettaglio(m.id.t)) }
                     }
                     if fp.voci.list.count > 5 { Text("+\(fp.voci.list.count - 5)").font(.caption).foregroundStyle(Color.secondarioLife) }
                     if !fp.pct.isNull {
                         Text(!cus.isNull ? "= \(Int((fp.pct.d * 100).rounded()))% del versamento mensile" : fp.pct.d >= 0.95 ? "vale \(String(format: "%.1f", fp.pct.d).replacingOccurrences(of: ".", with: ",")) versamenti al fondo" : "vale \(Int((fp.pct.d * 100).rounded()))% di un versamento al fondo").font(.footnote).foregroundStyle(Color.secondarioLife)
                     }
                     if fp.ricariche.n.d > 0 {
-                        Text("ricariche da ING non pianificate: \(fp.ricariche.n.int ?? 0) · \(euro(fp.ricariche.totale, tondo: true))").font(.footnote).foregroundStyle(Color.secondarioLife)
+                        Text("prelievi dalla Riserva non pianificati: \(fp.ricariche.n.int ?? 0) · \(euro(fp.ricariche.totale, tondo: true))").font(.footnote).foregroundStyle(Color.secondarioLife)
                     }
                 }
             }
@@ -343,10 +343,10 @@ struct Riepilogo: View {
                 }
                 .buttonStyle(.plain)
                 ForEach(pk, id: \.id) { p in
-                    rigaElenco(data: nil, nome: p.nome.t, nota: !obi.isNull && p.id == obi.pocket ? "salvadanaio · \(obi.nome.t)" : notaPocket[p.id.t] ?? fin("dati.TIPI_POCKET")[p.tipo.t].nome.t, cifra: euro(p.saldoVero), coloreCifra: p.saldoVero.d < 0 ? .pericoloLife : nil) { fogli.apri(.pocket) }
+                    rigaElenco(data: nil, nome: p.nome.t, nota: p.id.t == "cassa" && !fin("calcolo.busteCassa").isNull ? fin("calcolo.busteCassa").list.map { "\($0.nome.t.lowercased()) \(euro($0.saldo))" }.joined(separator: " · ") : !obi.isNull && p.id == obi.pocket ? "salvadanaio · \(obi.nome.t)" : notaPocket[p.id.t] ?? fin("dati.TIPI_POCKET")[p.tipo.t].nome.t, cifra: euro(p.saldoVero), coloreCifra: p.saldoVero.d < 0 ? .pericoloLife : nil) { fogli.apri(.pocket) }
                 }
                 if cus.isNull {
-                    Text("ING minimo previsto \(euro(ing.minimo, tondo: true)) · \(glm(ing.quando.t))").font(.footnote).foregroundStyle(ing.sotto.vero ? arancioneAvviso : Color.secondarioLife)
+                    Text("Riserva minimo previsto \(euro(ing.minimo, tondo: true)) · \(glm(ing.quando.t))").font(.footnote).foregroundStyle(ing.sotto.vero ? arancioneAvviso : Color.secondarioLife)
                 }
                 Text("tutto insieme: \(euro(totale, tondo: true))").font(.footnote).foregroundStyle(Color.secondarioLife)
             }
@@ -388,7 +388,7 @@ struct Riepilogo: View {
 
     private func bloccoCuscinetto(_ c: J, _ oggi: String) -> some View {
         Button { fogli.apri(.obiettivo) } label: {
-            Blocco(eti: "ING · cuscinetto", etiDx: "target \(euro(c.target, tondo: true))\(c.regola.vero ? " · \(c.regola.t)" : "")", tono: c.livello.t == "male" ? .pericoloLife : c.livello.t == "avviso" ? arancioneAvviso : nil) {
+            Blocco(eti: "🛡️ Riserva", etiDx: "target \(euro(c.target, tondo: true))\(c.regola.vero ? " · \(c.regola.t)" : "")", tono: c.livello.t == "male" ? .pericoloLife : c.livello.t == "avviso" ? arancioneAvviso : nil) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(euro(c.saldo)).font(.title2.weight(.semibold)).monospacedDigit()
                     Text("/ \(euro(c.target, tondo: true))").font(.footnote).foregroundStyle(Color.secondarioLife)
@@ -570,7 +570,7 @@ struct VistaPianoTravasi: View {
                     ForEach(piano.mosse.list, id: \.self) { m in mossa(m) }
                     if esito == "non-basta" {
                         Label {
-                            Text("Mancano \(euro(piano.manca, tondo: true))").fontWeight(.semibold) + Text(" anche con tutta la Cassa. ") + Text("O li prendi da ING, o stringi a \(euro(piano.razioneMinima)) al giorno.").foregroundColor(Color.secondarioLife)
+                            Text("Mancano \(euro(piano.manca, tondo: true))").fontWeight(.semibold) + Text(" anche con tutta la Cassa. ") + Text("O li prendi dalla Riserva, o stringi a \(euro(piano.razioneMinima)) al giorno.").foregroundColor(Color.secondarioLife)
                         } icon: { Image(systemName: "exclamationmark.octagon") }
                         .font(.footnote)
                         .foregroundStyle(Color.pericoloLife)
@@ -578,7 +578,7 @@ struct VistaPianoTravasi: View {
                         HStack {
                             Text("\(euro(piano.razione)) al giorno fino allo stipendio").foregroundStyle(esito == "stretto" ? arancioneAvviso : Color.primary)
                             Spacer()
-                            Text("ING non si tocca").foregroundStyle(Color.secondarioLife)
+                            Text("La Riserva non si tocca").foregroundStyle(Color.secondarioLife)
                         }
                         .font(.footnote)
                     }
@@ -1015,7 +1015,8 @@ struct FoglioMovimento: View {
 
     private func predefiniti(_ t: String) -> (J, J) {
         switch t {
-        case "extra": return ("ing", "principale")
+        // Dal 10 dicembre lo sforamento esce dalla busta riserva della Cassa (la busta la mette `bustaDi`)
+        case "extra": return (fin("calcolo.conBuste").vero ? "cassa" : "ing", "principale")
         case "giro": return ("cassa", "principale")
         default: return ("principale", nil)
         }
@@ -1050,7 +1051,7 @@ struct FoglioMovimento: View {
             manuale = movimento.cat.vero
         } else {
             let (da, a) = predefiniti(tipoIniziale)
-            var n: J = ["id": .str(nuovoIdLogica("m")), "tipo": .str(tipoIniziale), "imp": 0, "nota": "", "cat": nil, "sub": nil, "rif": nil, "ecc": false, "data": Logica.s.chiama("ui.oggiISO"), "rimborsoDi": nil, "pocket": da, "pocketTo": a]
+            var n: J = ["id": .str(nuovoIdLogica("m")), "tipo": .str(tipoIniziale), "imp": 0, "nota": "", "cat": nil, "sub": nil, "rif": nil, "ecc": false, "data": Logica.s.chiama("ui.oggiISO"), "rimborsoDi": nil, "pocket": da, "pocketTo": a, "busta": tipoIniziale == "extra" && da.t == "cassa" ? "riserva" : nil]
             for (k, v) in preset?.dict ?? [:] { n[k] = v }
             b = n
             manuale = preset?.cat.vero ?? false
@@ -1219,6 +1220,7 @@ struct FoglioMovimento: View {
     private func cambiaTipo(_ t: String) {
         let (da, a) = predefiniti(t)
         b["tipo"] = .str(t)
+        b["busta"] = t == "extra" && da.t == "cassa" ? "riserva" : nil
         b["cat"] = nil
         b["sub"] = nil
         b["rif"] = nil

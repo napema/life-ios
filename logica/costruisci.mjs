@@ -18,6 +18,8 @@ const SOSTITUTI = new Map([
   [path.join(src, 'atlas/core/avvisi'), shim('avvisi.js')],
   [path.join(src, 'atlas/registro'), shim('registro.js')],
   [path.join(src, 'atlas/viste/finanze/Stipendio'), shim('stipendio.js')],
+  // La migrazione del 10 dicembre porta numeri veri: nel repository pubblico non entra (la fa il PC)
+  [path.join(src, 'atlas/moduli/finanze/riserva'), shim('riserva.js')],
   [path.join(src, 'data/db'), shim('dati-calendario.js')],
   [path.join(src, 'data/sync'), shim('dati-calendario.js')],
 ]);
