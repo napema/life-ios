@@ -19,6 +19,8 @@ import * as allenamentiPassi from '@atlas/allenamenti/passi.js';
 import * as finanzeAnalisi from '@atlas/finanze/analisi.js';
 import * as finanzeCalcolo from '@atlas/finanze/calcolo.js';
 import * as finanzeChiusura from '@atlas/finanze/chiusura.js';
+import * as finanzeConsigliere from '@atlas/finanze/consigliere.js';
+import * as finanzeNotato from '@atlas/finanze/notato.js';
 import * as finanzeDati from '@atlas/finanze/dati.js';
 import * as finanzeEsporta from '@atlas/finanze/esporta.js';
 import * as finanzeGruppi from '@atlas/finanze/gruppi.js';
@@ -134,6 +136,8 @@ const L = {
     analisi: finanzeAnalisi,
     calcolo: finanzeCalcolo,
     chiusura: finanzeChiusura,
+    consigliere: finanzeConsigliere,
+    notato: finanzeNotato,
     dati: finanzeDati,
     esporta: finanzeEsporta,
     gruppi: finanzeGruppi,

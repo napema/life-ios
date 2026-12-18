@@ -241,6 +241,10 @@ struct MiniApp: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
+        // la carta del ciclo e il consiglio del Riepilogo portano all'Analisi
+        .onReceive(NotificationCenter.default.publisher(for: .finanzeVaiAnalisi)) { _ in
+            if modulo.id == "finanze" { scheda = "analisi" }
+        }
     }
 
     @ViewBuilder

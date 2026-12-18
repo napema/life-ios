@@ -66,6 +66,12 @@ prova('ricorrenze', () => chiama('ricorrenze.describeRrule', 'FREQ=WEEKLY;BYDAY=
 prova('home.oggi', () => Object.keys(chiama('home.oggi')));
 prova('home.quadro', () => chiama('home.quadro').verdetto);
 prova('finanze: pocket', () => chiama('finanze.calcolo.pocketConSaldi').length);
+prova('finanze: cosa sposto', () => chiama('finanze.consigliere.pianoAdesso').piano.mosse.length);
+prova('finanze: il quadro del ciclo', () => chiama('finanze.notato.quadroCiclo', chiama('finanze.calcolo.cicloDi')).giorni);
+prova('finanze: cosa ho notato', () => chiama('finanze.notato.notato', chiama('finanze.calcolo.cicloDi')).length);
+prova('finanze: per giorno della settimana', () => chiama('finanze.notato.perGiornoSettimana').media.length);
+prova('finanze: categorie', () => chiama('finanze.notato.categorieConfronto', chiama('finanze.calcolo.cicloDi')).length);
+prova('finanze: avvisi', () => chiama('finanze.consigliere.avvisiQualita').length);
 prova('finanze: ricarica', () => chiama('finanze.calcolo.finoAllaRicarica').giorni);
 prova('finanze: stipendio', () => chiama('finanze.stipendio.stipendioAtteso').importo);
 prova('finanze: il travaso segue lo stipendio aggiornato', () => {
