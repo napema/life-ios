@@ -51,7 +51,7 @@ struct VistaAllenamento: View {
         let oggi = Tempo.oggi()
         let q = logica.chiama("allenamenti.coach.quadroV2", .str(oggi), .n(0))
         let diOggi = q.seduteOggi.list
-        let prossima = q.prossima.isNull ? nil : q.prossima
+        let prossima: J? = q.prossima.isNull ? nil : q.prossima
         return Pagina {
             Sezione("Oggi") {
                 VStack(spacing: 0) {
