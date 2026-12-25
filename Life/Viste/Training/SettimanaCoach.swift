@@ -14,7 +14,8 @@ final class RichiestaTraining: ObservableObject {
 
     @MainActor
     func chiedi(_ a: Azione) {
-        if let m = Modulo.di("allenamenti") { Instradatore.s.apri(m) }
+        // Inizia, Modifica, .FIT: servono le pagine complete di Training in Life
+        Instradatore.s.apriAllenamentoLife()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { self.azione = a }
     }
 }

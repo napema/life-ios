@@ -112,11 +112,13 @@ struct TrainingHubView: View {
     @State private var invioGarmin: String?
     @State private var avviata: String?
     @AppStorage("training.piano") private var vistaPiano = "settimana"
+    /// Forma, fitness, fatica, previsioni della corsa e mappa dei muscoli ora stanno in Perf: qui non si mostrano.
+    private let mostraProgressi = false
     @State private var feedbackPer: IdTesto?
 
     private var titolo: String {
         switch scheda {
-        case "piano", "corsa", "settimana": return vistaPiano == "progressi" ? "Progressi" : "Settimana"
+        case "piano", "corsa", "settimana": return mostraProgressi && vistaPiano == "progressi" ? "Progressi" : "Settimana"
         case "palestra": return "Palestra"
         case "progressi": return "Progressi"
         default: return "Oggi"
@@ -129,19 +131,19 @@ struct TrainingHubView: View {
         return Pagina {
             switch scheda {
             case "piano", "corsa", "settimana":
-                if vistaPiano == "progressi" {
+                if mostraProgressi && vistaPiano == "progressi" {
                     vistaProgressi(q)
                 } else {
                     VistaSettimanaCoach(offset: $offsetSettimana, apri: { s in dettaglio = SedutaDettaglio(s: s) }, foglio: { foglio = $0 })
                 }
             case "palestra": vistaPalestra(q)
-            case "progressi": vistaProgressi(q)
+            case "progressi": if mostraProgressi { vistaProgressi(q) } else { vistaOggi(q) }
             default: vistaOggi(q)
             }
         }
         .navigationTitle(titolo)
         .buttonBorderShape(.capsule)
-        .modifier(MenuTitoloPiano(attivo: ["piano", "corsa", "settimana"].contains(scheda), scelta: $vistaPiano))
+        .modifier(MenuTitoloPiano(attivo: mostraProgressi && ["piano", "corsa", "settimana"].contains(scheda), scelta: $vistaPiano))
         .animation(.snappy, value: vistaPiano)
         .toolbar { barra }
         // Aperto Training: le corse appena fatte arrivano da sole (e ogni 3 minuti finché resti qui)
@@ -820,7 +822,7 @@ struct TrainingHubView: View {
             .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
 
-        CartaRecuperoMuscoli(recupero: q.recupero.list)
+        if mostraProgressi { CartaRecuperoMuscoli(recupero: q.recupero.list) }
     }
 
     // MARK: - PROGRESSI: sono in linea per il sotto 20?

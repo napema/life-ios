@@ -45,7 +45,7 @@ struct Modulo: Identifiable, Hashable {
     static let elenco = [
         Modulo(id: "finanze", nome: "Finanze", colore: "#FF9500", icona: "eurosign.circle.fill"),
         Modulo(id: "abitudini", nome: "Abitudini", colore: "#5E5CE6", icona: "checkmark.seal.fill"),
-        Modulo(id: "allenamenti", nome: "Training", colore: "#FF453A", icona: "figure.run"),
+        Modulo(id: "allenamenti", nome: "Allenamento", colore: "#FF453A", icona: "figure.run"),
         Modulo(id: "mobilita", nome: "Mobilità", colore: "#30B0C7", icona: "figure.flexibility"),
         Modulo(id: "pasti", nome: "Pasti", colore: "#FF2D55", icona: "fork.knife"),
         Modulo(id: "sezione", nome: "Sezione", colore: "#A2845E", icona: "person.3.fill"),

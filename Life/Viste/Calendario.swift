@@ -169,7 +169,7 @@ struct DettaglioEvento: View {
                 }
                 if seduta != nil {
                     Section {
-                        Button { schedaTraining = true } label: { ApriInTraining() }
+                        Button { ApriPerf.apri(.fitness) { schedaTraining = true } } label: { ApriInPerf() }
                             .buttonStyle(.plain)
                     }
                 }
@@ -202,6 +202,26 @@ struct DettaglioEvento: View {
 }
 
 // MARK: - Le sedute del Training nel calendario
+
+/// La riga «Apri in Perf»: le sedute si guardano e si fanno in Perf.
+struct ApriInPerf: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "figure.run")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(LinearGradient(colors: [Color(hex: "#FF6961"), Color(hex: "#FF3B30")], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Apri in Perf").font(.subheadline.weight(.semibold))
+                Text("Passi, ritmi, esercizi, Inizia e Garmin").font(.caption).foregroundStyle(Color.secondarioLife)
+            }
+            Spacer()
+            Image(systemName: "arrow.up.forward.app").font(.footnote.weight(.semibold)).foregroundStyle(Color.terziarioLife)
+        }
+        .contentShape(Rectangle())
+    }
+}
 
 /// La riga «Apri in Training», come i rimandi fra app di iOS: icona dell'app, cosa trovi, freccia.
 struct ApriInTraining: View {

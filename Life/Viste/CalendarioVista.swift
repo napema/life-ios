@@ -217,18 +217,27 @@ struct VistaCalendario: View {
     @State private var editor: NuovoEventoBersaglio?
     @State private var visibile: String?
 
+    /// Una seduta si apre in Perf; se Perf non si apre, la sua scheda qui. Il resto come sempre.
+    private func apriVoce(_ e: J) {
+        if e.seduta_id.str != nil {
+            ApriPerf.apri(.fitness) { aperto = EventoAperto(evento: e) }
+        } else {
+            aperto = EventoAperto(evento: e)
+        }
+    }
+
     var body: some View {
         let _ = archivio.versione
         let _ = logica.versione
         Group {
             if modo == "month" {
-                VistaMese(visibile: $visibile, apriEvento: { aperto = EventoAperto(evento: $0) }, apriTask: { taskAperto = TaskAperto(task: $0) })
+                VistaMese(visibile: $visibile, apriEvento: { apriVoce($0) }, apriTask: { taskAperto = TaskAperto(task: $0) })
             } else {
                 GrigliaGiorni(
                     quanti: modo == "week" ? 7 : modo == "three" ? 3 : 1,
                     visibile: $visibile,
                     zoom: zoom,
-                    apriEvento: { aperto = EventoAperto(evento: $0) },
+                    apriEvento: { apriVoce($0) },
                     apriTask: { taskAperto = TaskAperto(task: $0) },
                     nuovo: { editor = $0 },
                     bozza: editor

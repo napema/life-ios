@@ -21,6 +21,19 @@ struct VistaImpostazioni: View {
         let _ = archivio.versione
         return Form {
             Section {
+                Button {
+                    tocco()
+                    Instradatore.s.apriAllenamentoLife()
+                } label: {
+                    Label("Allenamento in Life", systemImage: "figure.run")
+                }
+            } header: {
+                Text("Allenamento")
+            } footer: {
+                Text("Le sedute, la palestra, la mobilità e il piano si usano in Perf. Qui ci sono le pagine complete di Life, per quando Perf non c'è o ha la firma scaduta.")
+            }
+
+            Section {
                 HStack {
                     Label("Apple Salute", systemImage: "heart.fill").foregroundStyle(Color(hex: "#FF2D55"))
                     Spacer()

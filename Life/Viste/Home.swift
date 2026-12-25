@@ -169,7 +169,9 @@ struct Home: View {
                 sotto: v.dentro.str,
                 colore: Color(hex: m?.colore ?? "#8E8E93"),
                 fatta: v.fatta.vero || v.saltata.vero
-            ) { if let m { apriModulo(m) } })
+            ) {
+                if ["allenamenti", "mobilita"].contains(v.modulo.t) { Instradatore.s.allenati() } else if let m { apriModulo(m) }
+            })
         }
         agenda.sort { $0.quando < $1.quando }
 
@@ -205,6 +207,9 @@ struct Home: View {
                     abiRimaste: abiRimaste.count,
                     oraMin: oraMin
                 )
+
+                // «Come sto»: recupero, sonno e sforzo scritti da Perf, solo se sono di oggi
+                RigaComeSto()
 
                 // 2. Unica Focus Card «ADESSO» (stile Domus Liquid Glass)
                 focusCard(
@@ -251,7 +256,11 @@ struct Home: View {
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar { BottoneImpostazioni() }
         .sheet(item: $taskAperto) { a in SchedaTask(idTask: a.task.id.t) }
-        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { ora = $0 }
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) {
+            ora = $0
+            Task { await StatoPerf.s.aggiorna() }
+        }
+        .task { await StatoPerf.s.aggiorna(forza: true) }
     }
 
     private static func saluto(ora: Date) -> String {
@@ -594,8 +603,10 @@ struct Home: View {
             }
             .buttonStyle(.plain)
         } else if v.apre.vero, let m {
-            Button { apriModulo(m) } label: {
-                Label(v.apre.t.contains("/inizia") ? "Avvia" : "Apri \(m.nome)", systemImage: "arrow.up.right")
+            Button {
+                if ["allenamenti", "mobilita"].contains(m.id) { Instradatore.s.allenati() } else { apriModulo(m) }
+            } label: {
+                Label(v.apre.t.contains("/inizia") ? "Avvia" : ["allenamenti", "mobilita"].contains(m.id) ? "Apri in Perf" : "Apri \(m.nome)", systemImage: "arrow.up.right")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -681,7 +692,7 @@ struct Home: View {
 
                 // 4. Training
                 tileDomus(
-                    titolo: "Training",
+                    titolo: "Allenamento",
                     icona: "figure.run",
                     colore: Color(hex: "#FF453A"),
                     apri: { apriTraining() }
@@ -969,9 +980,9 @@ struct Home: View {
         .buttonStyle(.plain)
     }
 
+    /// Le sedute si aprono in Perf (se non si apre, Training in Life).
     private func apriTraining() {
         tocco()
-        Instradatore.s.schedaIniziale = "oggi"
-        if let m = Modulo.di("allenamenti") { apriModulo(m) }
+        Instradatore.s.allenati()
     }
 }

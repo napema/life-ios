@@ -131,7 +131,7 @@ struct Radice: View {
             if let adesso {
                 Button {
                     tocco()
-                    instradatore.apri(adesso.modulo)
+                    if ["allenamenti", "mobilita"].contains(adesso.modulo.id) { instradatore.allenati() } else { instradatore.apri(adesso.modulo) }
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: adesso.modulo.icona).foregroundStyle(Color(hex: adesso.modulo.colore))
@@ -196,6 +196,11 @@ struct Radice: View {
     private func gestisciNotifica(_ apri: String?) {
         guard let apri else { return }
         notifiche.daAprire = nil
+        // I promemoria di allenamenti e mobilità li manda Life, ma si aprono in Perf
+        if apri == "modulo:allenamenti" || apri == "modulo:mobilita" {
+            instradatore.allenati()
+            return
+        }
         // «tipo:resto» → life://tipo/resto: il task, l'evento (col suo giorno), la seduta, il modulo
         if let due = apri.firstIndex(of: ":"), let u = URL(string: "life://\(apri[..<due])/\(apri[apri.index(after: due)...])") {
             instradatore.apri(url: u)
