@@ -195,7 +195,7 @@ struct SezQuadro: View {
             .padding(.top, 8)
             .padding(.bottom, 30)
         }
-        .background(Color.sfondoLife)
+        .background { SfondoLife() }
         .navigationTitle("Sezione")
         .toolbar {
             if !righe.isEmpty {
@@ -545,7 +545,7 @@ struct SezGiornata: View {
             .padding(.top, 8)
             .padding(.bottom, 30)
         }
-        .background(Color.sfondoLife)
+        .background { SfondoLife() }
         .navigationTitle("Giornata")
         .sheet(item: $aperti) { x in SezSchedaPax(pax: x.pax, g: g, m: m) }
     }
@@ -677,7 +677,7 @@ struct SezMessaggio: View {
             .padding(.top, 8)
             .padding(.bottom, 30)
         }
-        .background(Color.sfondoLife)
+        .background { SfondoLife() }
         .navigationTitle("Dati di forza")
         .onAppear { attivita = Sez.chiama("attivitaDi", .str(g)).t }
         .onChange(of: stato.giorno) { _, n in attivita = Sez.chiama("attivitaDi", .str(n)).t }

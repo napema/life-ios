@@ -713,6 +713,7 @@ struct FoglioMovimento: View {
                 }
             }
         }
+        .fondoLife()
         .environment(\.timeZone, Tempo.roma)
         // Salva sta sempre a portata di dito, sopra la tastiera: prima era in fondo al modulo, nascosto
         .safeAreaInset(edge: .bottom) {

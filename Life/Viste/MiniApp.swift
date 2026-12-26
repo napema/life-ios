@@ -448,8 +448,8 @@ struct GrigliaApp: View {
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .vetroLife()
+                        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .matchedTransitionSource(id: "griglia.\(m.id)", in: zoom)
@@ -459,7 +459,7 @@ struct GrigliaApp: View {
             .padding(.top, 8)
             .padding(.bottom, 30)
         }
-        .background(Color.sfondoLife)
+        .background { SfondoLife() }
         .navigationTitle("App")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar { BottoneImpostazioni() }
@@ -548,6 +548,7 @@ struct VistaCerca: View {
                 ContentUnavailableView.search(text: testo)
             }
         }
+        .fondoLife()
         .navigationTitle("Cerca")
         .toolbarTitleDisplayMode(.inlineLarge)
         .searchable(text: $testo, prompt: "Task, eventi, movimenti, app")
@@ -585,7 +586,7 @@ struct AnteprimaWidget: View {
         c()
             .padding(14)
             .frame(width: larghezza, height: altezza, alignment: .topLeading)
-            .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background(Color.sfondoLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     var body: some View {
@@ -605,6 +606,6 @@ struct AnteprimaWidget: View {
             }
             .padding()
         }
-        .background(Color.sfondoLife)
+        .background { SfondoLife() }
     }
 }

@@ -384,13 +384,13 @@ struct SchedaEsercizio: View {
                             Dato(etichetta: "Volte", valore: "\(rec.sedute.int ?? 0)")
                         }
                         .padding(14)
-                        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .vetroLife()
                     }
                     Text("Animazioni © Gym visual (gymvisual.com), dal catalogo di openGym. Uso privato.").font(.caption2).foregroundStyle(Color.terziarioLife)
                 }
                 .padding(16)
             }
-            .background(Color.sfondoLife)
+            .background { SfondoLife() }
             .navigationTitle("Esercizio")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fine") { chiudi() } } }
@@ -461,6 +461,7 @@ struct ElencoEsercizi: View {
                     if risultati.count >= 150 { Text("Ne vedi 150: scrivi per trovare gli altri.") }
                 }
             }
+            .fondoLife()
             .searchable(text: $cerca, prompt: "Cerca tra 6.554 esercizi")
             .navigationTitle(scegli == nil ? "Esercizi" : "Aggiungi esercizio")
             .navigationBarTitleDisplayMode(.inline)

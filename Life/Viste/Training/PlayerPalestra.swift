@@ -80,7 +80,7 @@ struct PlayerPalestra: View {
                 } else if let s = sessione {
                     contenuto(s)
                 } else {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.sfondoLife)
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background { SfondoLife() }
                 }
             }
             .navigationTitle(sessione.map { minima ? "\($0.titolo) · minima" : $0.titolo } ?? titoloIniziale)
@@ -144,7 +144,7 @@ struct PlayerPalestra: View {
                 .padding(.top, 8)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.sfondoLife)
+            .background { SfondoLife() }
             BarraRecupero(sessione: s)
         }
     }
@@ -187,7 +187,7 @@ struct PlayerPalestra: View {
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.sfondoLife)
+        .background { SfondoLife() }
     }
 
     private func termina(_ s: SessionePalestra) {
@@ -352,7 +352,7 @@ private struct SchedaEsercizioPlayer: View {
             .buttonStyle(.plain)
         }
         .padding(14)
-        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .vetroLife()
         .padding(.horizontal, 16)
     }
 }

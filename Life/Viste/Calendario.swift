@@ -195,6 +195,7 @@ struct DettaglioEvento: View {
                     }
                 }
             }
+            .fondoLife()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fine") { chiudi() } } }
         }
@@ -280,6 +281,7 @@ struct EditorSeduta: View {
                     TextField("Note", text: $note, axis: .vertical).lineLimit(2...6)
                 }
             }
+            .fondoLife()
             .navigationTitle("Modifica seduta")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -433,6 +435,7 @@ struct EditorEvento: View {
                     }
                 }
             }
+            .fondoLife()
             .navigationTitle(nuovo ? (tipo == "task" ? "Nuovo task" : "Nuovo evento") : "Modifica evento")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

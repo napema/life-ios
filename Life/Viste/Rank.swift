@@ -721,7 +721,7 @@ private struct FoglioEsito: View {
                 }
                 .padding(16)
             }
-            .background(Color.sfondoLife)
+            .background { SfondoLife() }
             .navigationTitle(p.titolo.t)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -806,7 +806,7 @@ private struct FoglioNuovaProva: View {
                 }
                 .padding(16)
             }
-            .background(Color.sfondoLife)
+            .background { SfondoLife() }
             .navigationTitle(soloVoto ? "Registra voto" : "Nuova prova")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -847,7 +847,7 @@ private struct FoglioAvanzamento: View {
                 Spacer()
             }
             .padding(20)
-            .background(Color.sfondoLife)
+            .background { SfondoLife() }
             .navigationTitle(r.titolo.t)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

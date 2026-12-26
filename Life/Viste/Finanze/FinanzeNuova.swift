@@ -69,7 +69,7 @@ struct Kpi: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .vetroLife()
     }
 }
 
@@ -100,8 +100,8 @@ struct RigaAzione<Bottoni: View>: View {
             bottoni()
         }
         .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 12)
-        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(bordo ? colore.opacity(0.5) : .clear, lineWidth: 1))
+        .vetroLife()
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(bordo ? colore.opacity(0.5) : .clear, lineWidth: 1))
         .opacity(smorzata ? 0.45 : 1)
     }
 }
@@ -292,7 +292,7 @@ struct CartaNotato: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .vetroLife()
     }
 }
 
@@ -400,7 +400,7 @@ struct Riepilogo: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(viola.opacity(0.13), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .vetroLife()
     }
 
     // Le uscite scadute e non segnate: rosse, in cima, con Pagato in un tocco.
@@ -437,7 +437,7 @@ struct Riepilogo: View {
                 if !piano.manca.isNull {
                     Text(piano.manca.testo.t).font(.subheadline.weight(.semibold)).foregroundStyle(Color.pericoloLife)
                         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .vetroLife()
                 }
                 ForEach(Array(mosse.enumerated()), id: \.offset) { i, m in
                     let colore: Color = m.fuoriPiano.vero ? .pericoloLife : accentoFinanze
@@ -484,7 +484,7 @@ struct Riepilogo: View {
                     }
                 }
                 .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 12)
-                .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .vetroLife()
             }
         }
     }
@@ -519,7 +519,7 @@ struct Riepilogo: View {
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .vetroLife()
                     }
                     .buttonStyle(.plain)
                 }
@@ -678,7 +678,7 @@ struct FoglioPerche: View {
                 }
                 .padding(20)
             }
-            .background(Color.sfondoLife)
+            .background { SfondoLife() }
         }
     }
 

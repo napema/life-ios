@@ -68,7 +68,7 @@ struct Accesso: View {
             .padding(24)
             .frame(maxWidth: 420)
         }
-        .background(Color.sfondoLife)
+        .background { SfondoLife() }
         .disabled(occupato)
     }
 

@@ -96,7 +96,7 @@ struct VistaSettimanaCoach: View {
                     rigaGiorno(g)
                 }
             }
-            .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .vetroLife()
         }
     }
 
@@ -167,7 +167,7 @@ struct VistaSettimanaCoach: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .vetroLife()
     }
 
     private func rigaGiorno(_ g: J) -> some View {
@@ -761,6 +761,7 @@ struct FoglioRegistroCoach: View {
                     }
                 }
             }
+            .fondoLife()
             .navigationTitle("Coach")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fine") { chiudi() } } }

@@ -447,7 +447,7 @@ struct PlayerMobilita: View {
             }
             contenuto
         }
-        .background(Color(uiColor: .systemBackground))
+        .background { SfondoLife() }
         .onAppear(perform: inizia)
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false

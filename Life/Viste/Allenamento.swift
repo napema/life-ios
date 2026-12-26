@@ -67,13 +67,13 @@ struct VistaAllenamento: View {
                         RigaSeduta(seduta: s, oggi: oggi)
                     }
                 }
-                .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .vetroLife()
             }
 
             if let prossima, !diOggi.contains(where: { $0.id.t == prossima.id.t }) {
                 Sezione("La prossima") {
                     RigaSeduta(seduta: prossima, oggi: oggi)
-                        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .vetroLife()
                 }
             }
 

@@ -244,7 +244,7 @@ struct VistaCalendario: View {
                 )
             }
         }
-        .background(Color(uiColor: .systemBackground))
+        .background { SfondoLife(colore: .rossoCalendario) }
         .overlay(alignment: .topLeading) {
             if ProcessInfo.processInfo.environment["LIFE_DEMO"] != nil, preferenze.modoCalendario == modo {
                 Color.clear.frame(width: 2, height: 2)
@@ -719,7 +719,7 @@ private struct StratoPresa: View {
 
     private func bordo(_ e: J, _ id: String) -> some View {
         Circle()
-            .fill(Color(uiColor: .systemBackground))
+            .fill(Color.sfondoLife)
             .overlay(Circle().strokeBorder(TintaEvento.di(StatoCalendario.s.colore(e)).linea, lineWidth: 2))
             .frame(width: 11, height: 11)
             .accessibilityElement()
@@ -1135,7 +1135,7 @@ private struct BloccoEventoVista: View {
         .clipShape(forma)
         .overlay {
             // Solo chi si sovrappone a un altro ha il contorno che li separa
-            if colonna > 0 { forma.strokeBorder(Color(uiColor: .systemBackground), lineWidth: 1.5) }
+            if colonna > 0 { forma.strokeBorder(Color.sfondoLife, lineWidth: 1.5) }
         }
         .opacity(passato && !sollevato ? 0.6 : 1)
     }
@@ -1200,7 +1200,7 @@ private struct BloccoTaskVista: View {
         }
         .padding(.horizontal, 5)
         .frame(maxHeight: .infinity)
-        .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background(Color.sfondoLife, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.accentoLife.opacity(0.65), lineWidth: 1))
         .opacity(task.completed_at.isNull ? 1 : 0.5)
     }
@@ -1260,7 +1260,7 @@ private struct StrisciaSettimana: View {
                 Text("\(n)")
                     .font(.system(size: 17, weight: scelto || oggi ? .semibold : .regular))
                     .monospacedDigit()
-                    .foregroundStyle(scelto ? (oggi ? Color.white : Color(uiColor: .systemBackground)) : oggi ? Color.rossoCalendario : Color.primary)
+                    .foregroundStyle(scelto ? (oggi ? Color.white : Color.sfondoLife) : oggi ? Color.rossoCalendario : Color.primary)
                     .frame(width: 32, height: 32)
                     .background(scelto ? (oggi ? Color.rossoCalendario : Color.primary) : Color.clear, in: Circle())
                 Circle()
@@ -1579,8 +1579,10 @@ private struct VistaMese: View {
             } header: {
                 Text(Tempo.etichetta(scelto).maiuscola)
             }
+            .listRowBackground(Color.clear)
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
     }
 
     private func rigaEvento(_ e: J) -> some View {

@@ -567,6 +567,7 @@ struct FoglioFascia: View {
                     Text("Questa fascia è «\(pas("dati.REGIMI")[regime].str ?? regime)» nella tua settimana tipo. Si cambia nelle impostazioni.")
                 }
             }
+            .fondoLife()
         }
     }
 }
@@ -1173,6 +1174,7 @@ struct DatabaseFascia: View {
                 }
                 Text("«Spegni» lo lascia nello storico ma il generatore non lo usa più. «Elimina» lo toglie e basta.").font(.caption).foregroundStyle(Color.secondarioLife)
             }
+            .fondoLife()
         }
     }
 }

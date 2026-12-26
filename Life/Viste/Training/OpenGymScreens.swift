@@ -87,6 +87,7 @@ struct VistaLibreriaEsercizi: View {
                     }
                 }
             }
+            .fondoLife()
             .searchable(text: $cerca, prompt: "Cerca fra 478 esercizi in italiano")
             .navigationTitle("Libreria esercizi")
             .navigationBarTitleDisplayMode(.inline)

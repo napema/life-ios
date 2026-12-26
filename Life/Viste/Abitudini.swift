@@ -252,7 +252,8 @@ struct VistaAbitudini: View {
                 }
             }
         }
-        .background(fatta ? colore.opacity(0.09) : Color.cartaLife, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(fatta ? colore.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .vetroLife()
         .opacity(spenta ? 0.55 : saltata ? 0.6 : 1)
         .contextMenu {
             Button { abi("dati.alternaSaltata", id, .str(giorno)) } label: { Label("Oggi no", systemImage: "forward") }
@@ -620,6 +621,7 @@ struct ModificaAbitudine: View {
                     }
                 }
             }
+            .fondoLife()
             .environment(\.timeZone, Tempo.roma)
             .navigationTitle(esistente ? "Modifica" : "Nuova abitudine")
             .navigationBarTitleDisplayMode(.inline)

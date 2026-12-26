@@ -324,7 +324,7 @@ struct TrainingHubView: View {
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.terziarioLife)
             }
             .padding(14)
-            .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .vetroLife()
         }
         .buttonStyle(.plain)
     }
@@ -576,7 +576,7 @@ struct TrainingHubView: View {
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.terziarioLife)
             }
             .padding(14)
-            .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .vetroLife()
         }
         .buttonStyle(.plain)
     }
@@ -609,7 +609,7 @@ struct TrainingHubView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .vetroLife()
             }
         }
     }
@@ -718,7 +718,7 @@ struct TrainingHubView: View {
                     .padding(.horizontal, 14).padding(.vertical, 9)
                 }
             }
-            .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .vetroLife()
         }
     }
 
@@ -794,7 +794,7 @@ struct TrainingHubView: View {
                     .padding(.horizontal, 16).padding(.vertical, 12)
                 }
             }
-            .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .vetroLife()
         }
 
         let log = q.palestraLog.list
@@ -819,7 +819,7 @@ struct TrainingHubView: View {
                     .padding(.horizontal, 16).padding(.vertical, 11)
                 }
             }
-            .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .vetroLife()
         }
 
         if mostraProgressi { CartaRecuperoMuscoli(recupero: q.recupero.list) }
@@ -995,6 +995,7 @@ struct TrainingHubView: View {
                     Button(role: .destructive) { tra("coach.eliminaSeduta", s.id); dettaglio = nil } label: { Label("Elimina dal piano", systemImage: "trash") }
                 }
             }
+            .fondoLife()
             .navigationTitle("Seduta")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fine") { dettaglio = nil } } }

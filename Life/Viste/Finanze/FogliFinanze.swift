@@ -230,6 +230,7 @@ struct FoglioArrivo: View {
                     }
                 }
             }
+            .fondoLife()
             .navigationTitle(voce.nome.t)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Chiudi") { chiudi() } } }
@@ -409,6 +410,7 @@ struct FoglioPocket: View {
                     Text("Quanto passa dalla Cassa al Principale ogni lunedì. È il budget della settimana.")
                 }
             }
+            .fondoLife()
         }
         .onAppear {
             if voci.isEmpty {
@@ -526,6 +528,7 @@ struct FoglioRicariche: View {
                     }
                 }
             }
+            .fondoLife()
             .navigationTitle(quale == "ricaricaSett" ? "Ricarica settimanale" : quale == "ricarica" ? "Ricarica fuori ciclo" : "Saldo ING")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Annulla") { chiudi() } } }
@@ -905,6 +908,7 @@ struct FoglioObiettivo: View {
                     Text("Entrate una tantum che finiscono nel fondo: la tredicesima, un rimborso. Entrano nella proiezione, non nel «previsto a oggi».")
                 }
             }
+            .fondoLife()
             .environment(\.timeZone, Tempo.roma)
             .navigationTitle("Obiettivo")
             .navigationBarTitleDisplayMode(.inline)
@@ -1042,6 +1046,7 @@ struct FoglioCuscinetto: View {
                     }
                 }
             }
+            .fondoLife()
         }
     }
 }
@@ -1241,6 +1246,7 @@ struct FoglioStipendio: View {
                     Text("Registra l'entrata di oggi sul Principale, marcata come stipendio (il ciclo parte da qui), e apre i travasi.")
                 }
             }
+            .fondoLife()
         }
         .onAppear { if testo.isEmpty { testo = testoDa(s.importo.d) } }
     }
@@ -1362,6 +1368,7 @@ struct FoglioRicorrente: View {
                     }
                 }
             }
+            .fondoLife()
             .environment(\.timeZone, Tempo.roma)
             .navigationTitle(titolo)
             .navigationBarTitleDisplayMode(.inline)

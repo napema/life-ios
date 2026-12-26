@@ -22,8 +22,14 @@ extension Color {
     }
 
     static let accentoLife = Color(hex: "#0A84FF")
-    static let sfondoLife = Color(uiColor: .systemGroupedBackground)
-    static let cartaLife = Color(uiColor: .secondarySystemGroupedBackground)
+    /// Grafite quasi nera e schede fumé, gli stessi di Perf: le due app sono una coppia.
+    static let sfondoLife = doppio("#F2F2F6", "#101116")
+    static let cartaLife = doppio("#FFFFFF", "#20222A")
+
+    private static func doppio(_ chiaro: String, _ scuro: String) -> Color {
+        let a = UIColor(Color(hex: chiaro)), b = UIColor(Color(hex: scuro))
+        return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? b : a })
+    }
     static let secondarioLife = Color(uiColor: .secondaryLabel)
     static let terziarioLife = Color(uiColor: .tertiaryLabel)
     static let lineaLife = Color(uiColor: .separator)
@@ -64,7 +70,45 @@ struct Modulo: Identifiable, Hashable {
     static func di(_ id: String) -> Modulo? { ([todo, calendario] + elenco + [vassoio]).first { $0.id == id } }
 }
 
-/// Una carta con gli angoli stondati, come le liste raggruppate di iOS.
+/// Il fondo di ogni pagina, come in Perf: grafite con un velo del colore della pagina e uno blu, solo in alto.
+struct SfondoLife: View {
+    var colore: Color = .accentoLife
+    @Environment(\.colorScheme) private var schema
+
+    var body: some View {
+        let scuro = schema == .dark
+        GeometryReader { g in
+            ZStack {
+                Color.sfondoLife
+                velo(colore.opacity(scuro ? 0.11 : 0.09), g.size, x: -0.30, y: -0.42)
+                velo(Color(hex: "#3A4C78").opacity(scuro ? 0.24 : 0.10), g.size, x: 0.34, y: -0.24)
+            }
+            .frame(width: g.size.width, height: g.size.height)
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+
+    private func velo(_ colore: Color, _ s: CGSize, x: CGFloat, y: CGFloat) -> some View {
+        Circle().fill(colore).frame(width: s.width, height: s.width).blur(radius: 100).offset(x: s.width * x, y: s.height * y)
+    }
+}
+
+extension View {
+    /// Il vetro fumé delle schede, lo stesso di Perf.
+    func vetroLife(_ raggio: CGFloat = 24) -> some View {
+        let forma = RoundedRectangle(cornerRadius: raggio, style: .continuous)
+        // Il vetro da solo non prende il tocco negli spazi vuoti.
+        return glassEffect(.regular.tint(Color.cartaLife.opacity(0.55)), in: forma).contentShape(forma)
+    }
+
+    /// Liste e moduli sullo stesso fondo delle altre pagine.
+    func fondoLife() -> some View {
+        scrollContentBackground(.hidden).background { SfondoLife() }
+    }
+}
+
+/// Una scheda di vetro.
 struct Carta<Contenuto: View>: View {
     var padding: CGFloat = 16
     @ViewBuilder var contenuto: () -> Contenuto
@@ -72,7 +116,7 @@ struct Carta<Contenuto: View>: View {
         VStack(alignment: .leading, spacing: 10) { contenuto() }
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .vetroLife()
     }
 }
 
@@ -260,7 +304,7 @@ struct Pagina<Contenuto: View>: View {
                 .padding(.top, 8)
                 .padding(.bottom, 40)
         }
-        .background(Color.sfondoLife)
+        .background { SfondoLife() }
         .scrollDismissesKeyboard(.interactively)
     }
 }

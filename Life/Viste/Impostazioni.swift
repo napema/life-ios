@@ -381,6 +381,7 @@ struct VistaPrestazioni: View {
                 Text(testo).font(.caption.monospaced()).textSelection(.enabled)
             }
         }
+        .fondoLife()
         .navigationTitle("Prestazioni")
     }
 }

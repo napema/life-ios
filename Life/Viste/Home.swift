@@ -272,18 +272,7 @@ struct Home: View {
     }
 
     /// Sfondo calmo con leggerissimo alone morbido in alto (stile iOS 27 Liquid Glass / Domus).
-    private var sfondoAmbientale: some View {
-        ZStack(alignment: .top) {
-            Color.sfondoLife.ignoresSafeArea()
-            RadialGradient(
-                colors: [Color.accentoLife.opacity(0.08), Color.clear],
-                center: .topTrailing,
-                startRadius: 20,
-                endRadius: 340
-            )
-            .ignoresSafeArea()
-        }
-    }
+    private var sfondoAmbientale: some View { SfondoLife() }
 
     // MARK: - 1. Briefing del Life Coach
 
@@ -321,9 +310,9 @@ struct Home: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .vetroLife()
         .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .strokeBorder(Color.lineaLife.opacity(0.45), lineWidth: 0.5)
         )
     }
@@ -749,9 +738,9 @@ struct Home: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
-            .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .vetroLife()
             .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .strokeBorder(Color.lineaLife.opacity(0.18), lineWidth: 0.5)
             )
         }
@@ -799,7 +788,7 @@ struct Home: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 11)
-                    .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .vetroLife()
                 }
                 .buttonStyle(.plain)
             }
@@ -951,7 +940,7 @@ struct Home: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .vetroLife()
         }
     }
 

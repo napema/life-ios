@@ -1388,6 +1388,7 @@ struct FoglioBonus: View {
                     Button("Aggiungi") { salva(nome.trimmingCharacters(in: .whitespaces).isEmpty ? "Bonus" : nome, testo) }.fontWeight(.semibold)
                 }
             }
+            .fondoLife()
         }
     }
 

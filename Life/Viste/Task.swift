@@ -180,10 +180,10 @@ struct ListaTask: View {
                 if !g.tasks.isEmpty || !g.eventi.isEmpty || g.titolo != nil || g.grande != nil {
                     Section {
                         ForEach(g.eventi, id: \.self) { e in
-                            RigaEventoLista(evento: e)
+                            RigaEventoLista(evento: e).listRowBackground(Color.clear)
                         }
                         ForEach(g.tasks, id: \.id) { t in
-                            riga(t)
+                            riga(t).listRowBackground(Color.clear)
                         }
                     } header: {
                         testataGruppo(g)
@@ -193,7 +193,7 @@ struct ListaTask: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Color(uiColor: .systemBackground))
+        .background { SfondoLife(colore: .successoLife) }
         .overlay(alignment: .bottomTrailing) {
             if contestoNuovo != nil {
                 Button {
@@ -774,6 +774,7 @@ private struct SceltaGiorno: View {
                     if aOra || oraObbligata { DatePicker("Ora", selection: $ora, displayedComponents: .hourAndMinute) }
                 }
             }
+            .fondoLife()
             .navigationTitle(titolo)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -952,6 +953,7 @@ struct SchedaTask: View {
                     } label: { Label("Elimina", systemImage: "trash") }
                 }
             }
+            .fondoLife()
             .navigationTitle("Task")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1064,6 +1066,7 @@ struct SceltaQuando: View {
                     .fontWeight(.semibold)
                 }
             }
+            .fondoLife()
             .navigationTitle("Quando")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Annulla") { chiudi() } } }
@@ -1108,6 +1111,7 @@ struct SceltaScadenza: View {
                     }
                 }
             }
+            .fondoLife()
             .navigationTitle("Scadenza")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Annulla") { chiudi() } } }
@@ -1154,6 +1158,7 @@ struct SceltaProgetto: View {
                     }
                 }
             }
+            .fondoLife()
             .navigationTitle("Sposta in")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Annulla") { chiudi() } } }
