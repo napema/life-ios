@@ -574,6 +574,10 @@ final class Logica: ObservableObject {
         contesto.objectForKeyedSubscript("__avvia")?.call(withArguments: [])
     }
     func sincronizza() { contesto.objectForKeyedSubscript("__sincronizza")?.call(withArguments: []) }
+    /// Vero se il modulo è stato letto da Supabase con una lettura cominciata da `dopo` (ms) in poi.
+    func lettoDopo(_ modulo: String, _ dopo: Double) -> Bool {
+        contesto.objectForKeyedSubscript("__lettoDopo")?.call(withArguments: [modulo, dopo])?.toBool() ?? false
+    }
     func battito() {
         // Molti calcoli dipendono dall'ora: si rifanno ogni tanto e quando cambia il giorno
         let oggi = Tempo.oggi()

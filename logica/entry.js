@@ -47,7 +47,7 @@ import * as ui from '../../src/atlas/core/ui';
 import { ascolta, EVENTI } from '../../src/atlas/core/bus';
 import { giornoCorrente } from '../../src/atlas/core/contesto';
 import { osservaTutto } from '../../src/atlas/core/storage';
-import { sincronizzaTutto } from '../../src/atlas/core/sync';
+import { lettoDopo, sincronizzaTutto } from '../../src/atlas/core/sync';
 import { tinta } from '../../src/atlas/core/tinte';
 import * as parser from '../../src/lib/parser/parse';
 import * as ricorrenze from '../../src/lib/recurrence';
@@ -269,6 +269,8 @@ globalThis.__avvia = () => {
 };
 
 globalThis.__sincronizza = () => sincronizzaTutto();
+// Il giro Garmin aspetta che le sedute siano state lette in questa apertura (GarminSync.swift)
+globalThis.__lettoDopo = (id, dopo) => lettoDopo(id, Number(dopo) || 0);
 globalThis.__battito = () => {
   giornoCorrente();
   tocca();
