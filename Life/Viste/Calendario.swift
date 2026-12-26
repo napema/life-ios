@@ -118,15 +118,11 @@ struct DettaglioEvento: View {
     @Environment(\.dismiss) private var chiudi
 
     @State private var modificaSeduta = false
-    @State private var schedaTraining = false
 
     var body: some View {
         dettaglio
             .sheet(isPresented: $modificaSeduta) {
                 if let s = evento.seduta_id.str { EditorSeduta(id: s) { chiudi() } }
-            }
-            .sheet(isPresented: $schedaTraining) {
-                if let s = evento.seduta_id.str { SchedaSedutaDaFuori(id: s) }
             }
     }
 
@@ -169,7 +165,7 @@ struct DettaglioEvento: View {
                 }
                 if seduta != nil {
                     Section {
-                        Button { ApriPerf.apri(.fitness) { schedaTraining = true } } label: { ApriInPerf() }
+                        Button { ApriPerf.seduta(seduta) } label: { ApriInPerf() }
                             .buttonStyle(.plain)
                     }
                 }
@@ -219,26 +215,6 @@ struct ApriInPerf: View {
             }
             Spacer()
             Image(systemName: "arrow.up.forward.app").font(.footnote.weight(.semibold)).foregroundStyle(Color.terziarioLife)
-        }
-        .contentShape(Rectangle())
-    }
-}
-
-/// La riga «Apri in Training», come i rimandi fra app di iOS: icona dell'app, cosa trovi, freccia.
-struct ApriInTraining: View {
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "figure.run")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 36, height: 36)
-                .background(LinearGradient(colors: [Color(hex: "#FF6961"), Color(hex: "#FF3B30")], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Apri in Training").font(.subheadline.weight(.semibold))
-                Text("Passi, ritmi, esercizi, Inizia e Garmin").font(.caption).foregroundStyle(Color.secondarioLife)
-            }
-            Spacer()
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.terziarioLife)
         }
         .contentShape(Rectangle())
     }

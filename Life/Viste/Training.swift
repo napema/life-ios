@@ -4,7 +4,6 @@ import UniformTypeIdentifiers
 // Training: la settimana del piano, l'andamento, le corse, import e impostazioni.
 // Conti e analisi sono quelli di ATLAS, nel bundle JS.
 
-func tra(_ f: String, _ a: J...) -> J { Logica.s.chiama("allenamenti.\(f)", argomenti: a) }
 private let accentoTra = Color(hex: "#FF453A")
 
 private func kmT(_ v: J) -> String { tra("calcolo.km", v).t }
@@ -1522,7 +1521,6 @@ struct ImpostazioniTraining: View {
         let limFisiche = tra("coach.quadroV2", .str(Tempo.oggi()), .n(0)).limitazioni.list
         return VStack(alignment: .leading, spacing: 18) {
             SezioneAppleSalute()
-            SezioneNotificheTraining()
 
             if !limFisiche.isEmpty {
                 Sezione("Limitazioni fisiche") {
@@ -1625,31 +1623,6 @@ struct ImpostazioniTraining: View {
             catalogo = el.count
             provo = false
             avviso(errore2 ?? "Funziona. \(el.count) esercizi nel catalogo.", errore: errore2 != nil)
-        }
-    }
-}
-
-/// Le notifiche del coach, una per una (al massimo 3 al giorno comunque).
-struct SezioneNotificheTraining: View {
-    @State private var stati: [String: Bool] = Dictionary(uniqueKeysWithValues: Notifiche.tipiTraining.map { ($0.chiave, Notifiche.trainingAttiva($0.chiave)) })
-
-    var body: some View {
-        Sezione("Notifiche del coach") {
-            Carta(padding: 14) {
-                ForEach(Notifiche.tipiTraining, id: \.chiave) { t in
-                    Toggle(isOn: Binding(get: { stati[t.chiave] ?? true }, set: { v in
-                        stati[t.chiave] = v
-                        UserDefaults.standard.set(v, forKey: "notifica.tr.\(t.chiave)")
-                        Notifiche.s.riprogramma()
-                    })) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(t.nome).font(.subheadline.weight(.medium))
-                            Text(t.quando).font(.caption).foregroundStyle(Color.secondarioLife)
-                        }
-                    }
-                }
-                Text("Al massimo 3 al giorno. Una seduta già fatta non suona più.").font(.caption).foregroundStyle(Color.secondarioLife)
-            }
         }
     }
 }

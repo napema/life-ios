@@ -217,14 +217,8 @@ struct VistaCalendario: View {
     @State private var editor: NuovoEventoBersaglio?
     @State private var visibile: String?
 
-    /// Una seduta si apre in Perf; se Perf non si apre, la sua scheda qui. Il resto come sempre.
-    private func apriVoce(_ e: J) {
-        if e.seduta_id.str != nil {
-            ApriPerf.apri(.fitness) { aperto = EventoAperto(evento: e) }
-        } else {
-            aperto = EventoAperto(evento: e)
-        }
-    }
+    /// Anche una seduta si apre qui: si sposta come un evento, e da lì si va in Perf.
+    private func apriVoce(_ e: J) { aperto = EventoAperto(evento: e) }
 
     var body: some View {
         let _ = archivio.versione

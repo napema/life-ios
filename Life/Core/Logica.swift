@@ -778,3 +778,7 @@ final class Logica: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + (tipo == "errore" ? 5 : 2.6), execute: w)
     }
 }
+
+/// La logica degli allenamenti: serve anche al giro con l'orologio, non solo alle pagine.
+@discardableResult
+func tra(_ f: String, _ a: J...) -> J { Logica.s.chiama("allenamenti.\(f)", argomenti: a) }

@@ -57,10 +57,9 @@ struct Modulo: Identifiable, Hashable {
         Modulo(id: "sezione", nome: "Sezione", colore: "#A2845E", icona: "person.3.fill"),
         Modulo(id: "rank", nome: "Rank", colore: "#FFD60A", icona: "graduationcap.fill"),
     ]
-    /// Moduli che vivono dentro un altro: niente icona propria, i dati e le schermate restano.
-    /// Mobilità: dal 1/12 sta in Training (scheda Mobilità e dopo ogni seduta).
-    static let dentroAltri: Set<String> = ["mobilita"]
-    static let tutti = elenco.filter { !inPausa.contains($0.id) && !dentroAltri.contains($0.id) }
+    /// Moduli che sul telefono vivono in Perf: niente icona in Life, i dati restano gli stessi.
+    static let inPerf: Set<String> = ["allenamenti", "mobilita", "pasti"]
+    static let tutti = elenco.filter { !inPausa.contains($0.id) && !inPerf.contains($0.id) }
     static let todo = Modulo(id: "todo", nome: "To do", colore: "#34C759", icona: "checkmark.square.fill")
     static let calendario = Modulo(id: "calendario", nome: "Calendario", colore: "#FF453A", icona: "calendar")
     /// Tutte le mini-app di Life, con la stessa dignità.

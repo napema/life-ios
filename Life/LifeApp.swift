@@ -16,8 +16,6 @@ struct LifeApp: App {
         Notifiche.s.avvia()
         Notifiche.s.registraAttivita()
         Misure.s.avviaSentinella()
-        // I pulsanti della Live Activity dell'allenamento (serie fatta, +15", salta)
-        AzioniAllenamento.gestore = { SessionePalestra.azioneDaFuori($0) }
         // Gli avvisi dal PC (vassoio): Life resta in ascolto anche in sottofondo
         DispatchQueue.main.async { AscoltoPC.s.avvia() }
     }
@@ -95,12 +93,6 @@ struct LifeApp: App {
     }
 }
 
-private struct VoceAdesso: Equatable {
-    let modulo: Modulo
-    let titolo: String
-    let sotto: String
-}
-
 /// Life è il contenitore: la sua barra porta alla giornata, alle app e alla ricerca.
 /// To do, Calendario e i moduli sono mini-app: ognuna si apre con la sua barra.
 struct Radice: View {
@@ -113,7 +105,6 @@ struct Radice: View {
     @State private var scheda = "oggi"
     @State private var impostazioni = false
     @State private var anteprimaWidget = false
-    @State private var adesso: VoceAdesso?
 
     var body: some View {
         TabView(selection: $scheda) {
@@ -128,26 +119,6 @@ struct Radice: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory(isEnabled: adesso != nil) {
-            if let adesso {
-                Button {
-                    tocco()
-                    if ["allenamenti", "mobilita"].contains(adesso.modulo.id) { instradatore.allenati() } else { instradatore.apri(adesso.modulo) }
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: adesso.modulo.icona).foregroundStyle(Color(hex: adesso.modulo.colore))
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(adesso.titolo).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            Text(adesso.sotto).font(.caption2).foregroundStyle(Color.secondarioLife).lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 16)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
         .modifier(StratoAvvisi())
         .fullScreenCover(item: $instradatore.aperta) { a in
             MiniApp(modulo: a.modulo)
@@ -180,15 +151,11 @@ struct Radice: View {
         }
         .onAppear {
             applicaDemo()
-            aggiornaAdesso()
             gestisciNotifica(notifiche.daAprire)
         }
-        .onReceive(Logica.s.$versione) { _ in aggiornaAdesso() }
-        .onReceive(Archivio.s.$versione) { _ in aggiornaAdesso() }
         // Ogni minuto il giorno può cambiare; i moduli lo sanno da qui
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
             Logica.s.battito()
-            aggiornaAdesso()
             Task { await AggiornaLogica.controlla() }
         }
         .task { await AggiornaLogica.controlla() }
@@ -197,11 +164,6 @@ struct Radice: View {
     private func gestisciNotifica(_ apri: String?) {
         guard let apri else { return }
         notifiche.daAprire = nil
-        // I promemoria di allenamenti e mobilità li manda Life, ma si aprono in Perf
-        if apri == "modulo:allenamenti" || apri == "modulo:mobilita" {
-            instradatore.allenati()
-            return
-        }
         // «tipo:resto» → life://tipo/resto: il task, l'evento (col suo giorno), la seduta, il modulo
         if let due = apri.firstIndex(of: ":"), let u = URL(string: "life://\(apri[..<due])/\(apri[apri.index(after: due)...])") {
             instradatore.apri(url: u)
@@ -210,22 +172,6 @@ struct Radice: View {
 
     private func seFuori<T>(_ b: Binding<T?>) -> Binding<T?> {
         Binding(get: { instradatore.aperta == nil ? b.wrappedValue : nil }, set: { b.wrappedValue = $0 })
-    }
-
-    private func aggiornaAdesso() {
-        let nuovo = cosaAdesso()
-        if nuovo != adesso { adesso = nuovo }
-    }
-
-    /// Quello che conta adesso, sopra la barra: la cosa in ritardo o il prossimo evento di oggi.
-    private func cosaAdesso() -> VoceAdesso? {
-        if let v = Logica.s.chiama("home.quadro").prio.list.first, let m = Modulo.di(v.modulo.t) {
-            return VoceAdesso(modulo: m, titolo: v.nome.t, sotto: v.quando.str == "tardi" ? "In ritardo · \(m.nome)" : "Adesso · \(m.nome)")
-        }
-        let (da, a) = Tempo.intervallo(Tempo.oggi())
-        let ora = Tempo.iso(Date())
-        guard let e = Azioni.eventi(da: da, a: a).first(where: { !$0.all_day.vero && $0.end_at.t > ora }) else { return nil }
-        return VoceAdesso(modulo: .calendario, titolo: e.summary.t, sotto: "Alle \(Tempo.oraRoma(e.start_at.str) ?? "")")
     }
 
     private func applicaDemo() {

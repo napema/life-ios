@@ -153,22 +153,6 @@ struct TrainingHubView: View {
                 try? await Task.sleep(nanoseconds: 180 * 1_000_000_000)
             }
         }
-        .onReceive(RichiestaTraining.s.$azione) { a in
-            // Dal calendario: Inizia, Modifica, file .FIT di una seduta
-            guard let a else { return }
-            RichiestaTraining.s.azione = nil
-            switch a {
-            case .avvia(let id, let minima):
-                let s = tra("regole.seduta", .str(id))
-                if !s.isNull { avvia(s, minima: minima) }
-            case .modifica(let id):
-                let s = tra("regole.seduta", .str(id))
-                if !s.isNull { builder = BuilderAperto(s: s, data: s.data.t) }
-            case .fit(let id):
-                let s = tra("regole.seduta", .str(id))
-                if !s.isNull { esportaFIT(s) }
-            }
-        }
         .fullScreenCover(item: $playerCorsa, onDismiss: chiediFeedback) { p in
             PlayerCorsa(seduta: p.s, minima: p.minima) { tipo in playerMobilita = IdTesto(id: tipo) }
         }
@@ -183,14 +167,6 @@ struct TrainingHubView: View {
                 dettaglio = nil
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { builder = BuilderAperto(s: s, data: s.data.t) }
             }, esportaFIT: { s in esportaFIT(s) })
-        }
-        // Da una notifica: la scheda di quella seduta
-        .onReceive(Instradatore.s.$seduta) { id in
-            guard let id else { return }
-            Instradatore.s.seduta = nil
-            let s = tra("regole.seduta", .str(id), .str(Tempo.oggi()))
-            guard !s.isNull else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { dettaglio = SedutaDettaglio(s: s) }
         }
         .sheet(item: $feedbackPer) { f in FoglioFeedback(id: f.id, titolo: tra("regole.seduta", .str(f.id)).titolo.t) }
         .sheet(item: $corsaAperta) { c in FoglioCorsa(id: c.id) }

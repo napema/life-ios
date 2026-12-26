@@ -23,16 +23,13 @@ final class Instradatore: ObservableObject {
     @Published var evento: LinkEvento?
     @Published var nuovoTask = false
     @Published var movimento: String?
-    /// La seduta da aprire in Training (dalla notifica): Training la prende e la azzera.
-    @Published var seduta: String?
     /// La scheda con cui si apre la prossima mini-app.
     var schedaIniziale: String?
-    /// Vero quando Training e Mobilità si aprono complete dentro Life (riserva di Perf).
-    @Published var riservaAllenamento = false
-
     func apri(_ m: Modulo, da sorgente: String = "") {
-        // Dalla scheda App, Allenamento è la pagina corta: le pagine complete solo da Impostazioni o se Perf non si apre
-        if m.id == "allenamenti", sorgente != "riserva", aperta?.modulo != m { riservaAllenamento = false }
+        if Modulo.inPerf.contains(m.id) {
+            ApriPerf.modulo(m.id)
+            return
+        }
         if aperta?.modulo != m { aperta = Apertura(modulo: m, sorgente: sorgente) }
     }
 
@@ -60,10 +57,9 @@ final class Instradatore: ObservableObject {
             movimento = parti.first == "entrata" ? "in" : "out"
         case "modulo":
             if let id = parti.first, let m = Modulo.di(id) { apri(m) }
-        // una seduta del Training: si apre in Perf; se Perf non si apre, Training in Life con la sua scheda sopra
+        // Le sedute si aprono in Perf.
         case "seduta":
-            guard let id = parti.first else { break }
-            allenati(seduta: id)
+            ApriPerf.seduta(parti.first)
         // la notifica «Il PC ti ha mandato un file»
         case "vassoio": apri(.vassoio)
         default: break
@@ -140,10 +136,10 @@ struct MiniApp: View {
         self.modulo = modulo
         let iniziale = Instradatore.s.schedaIniziale
         Instradatore.s.schedaIniziale = nil
-        _scheda = State(initialValue: iniziale ?? MiniApp.schede(modulo.id, riserva: Instradatore.s.riservaAllenamento).first?.id ?? "")
+        _scheda = State(initialValue: iniziale ?? MiniApp.schede(modulo.id).first?.id ?? "")
     }
 
-    private static func schede(_ id: String, riserva: Bool = true) -> [SchedaApp] {
+    private static func schede(_ id: String) -> [SchedaApp] {
         let altro = SchedaApp(id: "altro", titolo: "Altro", icona: "slider.horizontal.3")
         switch id {
         case "vassoio":
@@ -167,21 +163,6 @@ struct MiniApp: View {
                 SchedaApp(id: "progressi", titolo: "Progressi", icona: "chart.line.uptrend.xyaxis"),
                 altro,
             ]
-        case "allenamenti":
-            // Di solito una pagina sola: cosa c'è da fare e il tasto per Perf
-            if !riserva { return [SchedaApp(id: "allenamento", titolo: "Allenamento", icona: "figure.run")] }
-            return [
-                SchedaApp(id: "oggi", titolo: "Oggi", icona: "flame.fill"),
-                SchedaApp(id: "palestra", titolo: "Palestra", icona: "dumbbell.fill"),
-                SchedaApp(id: "mobilita", titolo: "Mobilità", icona: "figure.flexibility"),
-                SchedaApp(id: "piano", titolo: "Piano", icona: "calendar"),
-            ]
-        case "mobilita":
-            return [
-                SchedaApp(id: "oggi", titolo: "Oggi", icona: "figure.flexibility"),
-                SchedaApp(id: "progressi", titolo: "Progressi", icona: "chart.line.uptrend.xyaxis"),
-                altro,
-            ]
         case "sezione":
             return [
                 SchedaApp(id: "quadro", titolo: "Quadro", icona: "person.3.fill"),
@@ -195,12 +176,6 @@ struct MiniApp: View {
                 SchedaApp(id: "quadro", titolo: "Quadro", icona: "graduationcap.fill"),
                 SchedaApp(id: "voti", titolo: "Voti", icona: "list.bullet.rectangle"),
                 SchedaApp(id: "andamento", titolo: "Andamento", icona: "chart.line.uptrend.xyaxis"),
-                altro,
-            ]
-        case "pasti":
-            return [
-                SchedaApp(id: "oggi", titolo: "Oggi", icona: "fork.knife"),
-                SchedaApp(id: "settimana", titolo: "Settimana", icona: "calendar"),
                 altro,
             ]
         default:
@@ -238,17 +213,13 @@ struct MiniApp: View {
 
     private var schedeApp: some View {
         TabView(selection: $scheda) {
-            ForEach(MiniApp.schede(modulo.id, riserva: instradatore.riservaAllenamento)) { s in
+            ForEach(MiniApp.schede(modulo.id)) { s in
                 Tab(s.titolo, systemImage: s.icona, value: s.id) {
                     Schermata(chiudi: { esci() }) { contenuto(s.id) }
                 }
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        // Da Allenamento alle pagine complete (Impostazioni → Allenamento in Life) e ritorno
-        .onChange(of: instradatore.riservaAllenamento) { _, riserva in
-            if modulo.id == "allenamenti" { scheda = riserva ? "oggi" : "allenamento" }
-        }
         // la carta del ciclo e il consiglio del Riepilogo portano all'Analisi
         .onReceive(NotificationCenter.default.publisher(for: .finanzeVaiAnalisi)) { _ in
             if modulo.id == "finanze" { scheda = "analisi" }
@@ -270,10 +241,6 @@ struct MiniApp: View {
                     if s != "altro" { BarraGestiFinanze() }
                 }
         case "abitudini": VistaAbitudini(scheda: s)
-        case "allenamenti":
-            if s == "allenamento" { VistaAllenamento() } else if s == "mobilita" { VistaMobilita(scheda: "oggi") } else { VistaTraining(scheda: s) }
-        case "mobilita": VistaMobilita(scheda: s)
-        case "pasti": VistaPasti(scheda: s)
         case "vassoio": VistaVassoio()
         case "sezione": VistaSezione(scheda: s)
         case "rank": VistaRank(scheda: s)

@@ -11,20 +11,6 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
     private static let prefisso = "promemoria:"
     private static let fusoRoma = TimeZone(identifier: "Europe/Rome") ?? .current
 
-    /// Le notifiche del Training, ognuna spegnibile (UserDefaults «notifica.tr.<chiave>», accese di base).
-    static let tipiTraining: [(chiave: String, nome: String, quando: String)] = [
-        ("mattina", "Palestra: la borsa", "07:15 nei giorni feriali con la palestra"),
-        ("aula", "Dall'aula dritto in palestra", "16:45 nei giorni feriali con una seduta"),
-        ("minima", "Non è partita: la minima", "18:30 (o un'ora dopo l'orario) se non è fatta"),
-        ("weekend", "La corsa del weekend", "09:30 sabato e domenica"),
-        ("test", "La vigilia del test", "21:30 la sera prima"),
-        ("checkin", "Check-in", "domenica 20:00"),
-        ("collo", "2' di collo", "21:00 nei giorni di riposo"),
-        ("note", "Note del coach", "quando Claude ti scrive"),
-    ]
-    static func trainingAttiva(_ chiave: String) -> Bool {
-        UserDefaults.standard.object(forKey: "notifica.tr.\(chiave)") as? Bool ?? true
-    }
     static let giorno: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
@@ -98,31 +84,6 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         let alMinutoEsatto: Bool
     }
 
-    private static func emojiSeduta(_ s: J) -> String {
-        switch s.tipo.t {
-        case "test", "gara": return "🏁"
-        case "palestra": return "🏋️‍♂️"
-        case "mista": return "⚡️"
-        default: return s.pista.vero ? "🏟️" : "🏃‍♂️"
-        }
-    }
-
-    private static func dettagliSeduta(_ s: J) -> String {
-        var parti: [String] = []
-        if let m = s.minuti.int, m > 0 { parti.append("\(m)'") }
-        let km = s.km.d
-        if km > 0.1 { parti.append(String(format: "%.1f km", km).replacingOccurrences(of: ".", with: ",")) }
-        if s.tipo.t == "palestra" || s.tipo.t == "mista" {
-            let nEs = s.esercizi.list.count
-            if nEs > 0 { parti.append("\(nEs) es.") }
-        } else if s.tapis.vero {
-            parti.append("Tapis")
-        } else if s.pista.vero {
-            parti.append("Pista 400m")
-        }
-        return parti.isEmpty ? "45'" : parti.joined(separator: " · ")
-    }
-
     private static func estratto(_ testo: String?, maxLen: Int = 130) -> String? {
         guard let raw = testo?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
         let pulito = raw.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
@@ -130,9 +91,30 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         return String(pulito.prefix(maxLen - 1)) + "…"
     }
 
-    private static func iniziaConEmoji(_ s: String) -> Bool {
-        guard let first = s.unicodeScalars.first else { return false }
-        return first.properties.isEmojiPresentation || first.properties.generalCategory == .otherSymbol
+    private static func titolo(_ t: String?) -> String {
+        let pulito = t?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return pulito.isEmpty ? "Promemoria" : pulito
+    }
+
+    /// "Tra 15 minuti, alle 10:00", "Domani alle 10:00", "Domani, tutto il giorno".
+    private static func quando(_ evento: J, da avviso: Date) -> String {
+        guard let inizio = Tempo.data(evento.start_at.str) else { return "" }
+        let giorno = Tempo.dataRoma(inizio), quello = Tempo.dataRoma(avviso)
+        let nome = giorno == quello ? "Oggi" : giorno == Tempo.piuGiorni(quello, 1) ? "Domani" : Tempo.etichetta(giorno).maiuscola
+        if evento.all_day.vero { return "\(nome), tutto il giorno" }
+        let minuti = Int((inizio.timeIntervalSince(avviso) / 60).rounded()), ora = Tempo.oraRoma(inizio)
+        if minuti <= 0 { return "Comincia adesso" }
+        return minuti < 60 ? "Tra \(minuti) minuti, alle \(ora)" : "\(nome) alle \(ora)"
+    }
+
+    /// Più promemoria nello stesso minuto diventano uno solo, che apre la lista giusta.
+    private static func unisci(_ voci: [Voce]) -> [Voce] {
+        Dictionary(grouping: voci) { Int($0.quando.timeIntervalSince1970 / 60) }.values.flatMap { insieme -> [Voce] in
+            guard insieme.count > 1, let prima = insieme.min(by: { $0.id < $1.id }) else { return insieme }
+            let task = insieme.allSatisfy { $0.gruppo == "todo" }, eventi = insieme.allSatisfy { $0.gruppo == "calendario" }
+            return [Voce(id: prima.id, quando: prima.quando, titolo: "\(insieme.count) \(task ? "task" : eventi ? "impegni" : "promemoria") adesso", sottotitolo: "",
+                         corpo: insieme.map(\.titolo).sorted().joined(separator: ", "), apri: eventi ? "calendario:oggi" : "todo:oggi", gruppo: prima.gruppo, rilevanza: 1.0, alMinutoEsatto: true)]
+        }
     }
 
     /// Mette in coda i promemoria futuri non cancellati e toglie quelli che non valgono più.
@@ -141,194 +123,39 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         let archivio = Archivio.s
         var voci: [Voce] = []
 
-        // 1. Promemoria di Task e Eventi del Calendario
+        // 1. Task e impegni: gli orari li ha scelti lui. Il titolo dice che cosa, sotto quando e dove.
         for r in archivio.tutte("reminders") {
             guard r.deleted_at.isNull, let id = r.id.str, let quando = Tempo.data(r.remind_at.str), quando > adesso else { continue }
             if let t = r.task_id.str, let task = archivio.riga("tasks", t) {
                 if !task.deleted_at.isNull || !task.completed_at.isNull { continue }
-                let titoloRaw = task.title.str?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Promemoria"
-                let prio = task.priority.int ?? 4
-                let emoji = Self.iniziaConEmoji(titoloRaw) ? "" : (prio <= 2 ? "🔥 " : "✅ ")
                 let progetto = task.project_id.str.flatMap { archivio.riga("projects", $0) }
-                let nomeLista = progetto?.is_inbox.vero == true ? "In entrata" : (progetto?.name.str ?? "To do")
-                let oraTask = task.due_has_time.vero ? Tempo.oraRoma(task.due_at.str) : Tempo.oraRoma(r.remind_at.str)
-                let sottotitolo = oraTask.map { "\(nomeLista) · Alle \($0)" } ?? nomeLista
-                let checklistAperte = task.checklist.list.filter { !$0.done.vero }.count
-                let corpo: String
-                if let nota = Self.estratto(task.notes.str) {
-                    corpo = nota
-                } else if checklistAperte > 0 {
-                    corpo = "📋 \(checklistAperte == 1 ? "1 voce" : "\(checklistAperte) voci") da spuntare · tocca per aprire"
-                } else {
-                    corpo = "Tocca per aprire il promemoria in Life."
-                }
-                voci.append(Voce(
-                    id: id, quando: quando,
-                    titolo: "\(emoji)\(titoloRaw)", sottotitolo: sottotitolo, corpo: corpo,
-                    apri: "task:\(t)", gruppo: "todo", rilevanza: 1.0, alMinutoEsatto: true
-                ))
+                let lista = progetto?.is_inbox.vero == true ? nil : progetto?.name.str
+                let scade = task.due_has_time.vero ? Tempo.data(task.due_at.str) : nil
+                let ora = scade.flatMap { $0.timeIntervalSince(quando) > 60 ? "Entro le \(Tempo.oraRoma($0))" : nil }
+                let aperte = task.checklist.list.filter { !$0.done.vero }.count
+                let corpo = Self.estratto(task.notes.str) ?? (aperte > 0 ? "\(aperte == 1 ? "Una voce" : "\(aperte) voci") da spuntare." : "")
+                voci.append(Voce(id: id, quando: quando, titolo: Self.titolo(task.title.str), sottotitolo: [ora, lista].compactMap { $0 }.joined(separator: ", "), corpo: corpo,
+                                 apri: "task:\(t)", gruppo: "todo", rilevanza: 1.0, alMinutoEsatto: true))
             } else if let e = r.event_id.str, let evento = archivio.riga("events", e) {
                 if !evento.deleted_at.isNull { continue }
-                let titoloRaw = evento.title.str?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Evento"
-                let emoji = Self.iniziaConEmoji(titoloRaw) ? "" : "📅 "
-                let giornoEv = Tempo.dataRoma(evento.start_at.str) ?? Tempo.oggi()
-                let inizio = evento.all_day.vero
-                    ? "Tutto il giorno · \(Tempo.etichetta(giornoEv))"
-                    : "Alle \(Tempo.oraRoma(evento.start_at.str) ?? Self.oraFmt.string(from: quando))"
-                let luogo = evento.location.str?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let sottotitolo = (luogo != nil && !luogo!.isEmpty) ? "\(inizio) · 📍 \(luogo!)" : inizio
-                let corpo = Self.estratto(evento.notes.str) ?? (evento.all_day.vero ? "In calendario oggi." : "Sta per iniziare · tocca per i dettagli.")
-                voci.append(Voce(
-                    id: id, quando: quando,
-                    titolo: "\(emoji)\(titoloRaw)", sottotitolo: sottotitolo, corpo: corpo,
-                    apri: "evento:\(e)/\(giornoEv)", gruppo: "calendario", rilevanza: 1.0, alMinutoEsatto: true
-                ))
+                let giorno = Tempo.dataRoma(evento.start_at.str) ?? Tempo.oggi()
+                let luogo = evento.location.str?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                voci.append(Voce(id: id, quando: quando, titolo: Self.titolo(evento.title.str), sottotitolo: [Self.quando(evento, da: quando), luogo].filter { !$0.isEmpty }.joined(separator: ", "),
+                                 corpo: Self.estratto(evento.notes.str) ?? "", apri: "evento:\(e)/\(giorno)", gruppo: "calendario", rilevanza: 1.0, alMinutoEsatto: true))
             }
         }
+        voci = Self.unisci(voci)
 
-        // 2. Rank: «oggi per Rank» la mattina, il debito la sera (al massimo 2 al giorno)
+        // 2. Rank: che cosa studiare la mattina, il debito la sera (al massimo due al giorno).
+        // Corpo, allenamento e pasti non stanno qui: li segue Perf, così non arriva mai la stessa cosa due volte.
         for n in Logica.s.chiama("rank.notifiche").list {
             guard let id = n.id.str, let g = n.giorno.str, let o = n.ora.str else { continue }
             let quando = Tempo.istante(g, o)
             if quando <= adesso { continue }
-            let t = n.titolo.t
-            let titolo = Self.iniziaConEmoji(t) ? t : "🎓 \(t)"
-            voci.append(Voce(
-                id: id, quando: quando,
-                titolo: titolo, sottotitolo: "Rank · Obiettivo di oggi", corpo: n.corpo.t,
-                apri: "modulo:rank", gruppo: "rank", rilevanza: 0.8, alMinutoEsatto: true
-            ))
-        }
-
-        // 3. Training: il personal trainer. Al massimo 3 al giorno, ognuna spegnibile in Training → Impostazioni.
-        let oggi = Tempo.oggi()
-        let sedute = Logica.s.chiama("allenamenti.coach.seduteVive").list
-        let corseFatte = Set(Logica.s.chiama("allenamenti.dati.corseVive").list.map { $0.data.t })
-        let palestraFatta = Set(Logica.s.chiama("allenamenti.coach.palestraLogVivi").list.map { $0.data.t })
-        let attiva: (String) -> Bool = { Notifiche.trainingAttiva($0) }
-        var training: [Voce] = []
-        for g in (0...6).map({ Tempo.piuGiorni(oggi, $0) }) {
-            let delGiorno = sedute.filter { $0.data.t == g }
-            let aperte = delGiorno.filter { $0.stato.t == "aperto" && !($0.tipo.t == "palestra" ? palestraFatta.contains(g) : corseFatte.contains(g)) }
-            let gs = Tempo.giornoSettimana(g) // 0 = domenica
-            let feriale = gs >= 1 && gs <= 5
-            if let x = aperte.first, let id = x.id.str {
-                let ora = x.ora.str ?? (feriale ? "17:30" : "10:30")
-                let emoji = Self.emojiSeduta(x)
-                let dett = Self.dettagliSeduta(x)
-                let palestra = x.tipo.t == "palestra" || x.tipo.t == "mista"
-                let notaCoach = Self.estratto(x.nota_coach.str) ?? Self.estratto(x.perche.str) ?? Self.estratto(x.sottotitolo.str)
-
-                if feriale && palestra && attiva("mattina") {
-                    let corpo = notaCoach != nil
-                        ? "Prepara la borsa prima di uscire. \(notaCoach!)"
-                        : "Oggi si spinge! Metti tutto nello zaino così stasera vai dritto in palestra. 💪"
-                    training.append(Voce(
-                        id: "tr-m-\(id)", quando: Tempo.istante(g, "07:15"),
-                        titolo: "🎒 Borsa nello zaino", sottotitolo: "\(emoji) \(x.titolo.t) · alle \(ora) (\(dett))",
-                        corpo: corpo, apri: "seduta:\(id)", gruppo: "training", rilevanza: 0.85, alMinutoEsatto: true
-                    ))
-                }
-                if feriale && attiva("aula") {
-                    let corpo: String
-                    if let nc = notaCoach {
-                        corpo = nc
-                    } else if palestra {
-                        corpo = "Dall'aula dritto in palestra, testa libera e si parte. 💪"
-                    } else {
-                        let dove = x.tapis.vero ? "Sul tapis" : (x.pista.vero ? "In pista" : "Fuori")
-                        corpo = "\(dove), allenamento pronto sul Garmin. Scarpe ai piedi e via! 🔥"
-                    }
-                    training.append(Voce(
-                        id: "tr-v-\(id)", quando: Tempo.istante(g, "16:45"),
-                        titolo: "\(emoji) Ci siamo: \(x.titolo.t)", sottotitolo: "Alle \(ora) · \(dett)",
-                        corpo: corpo, apri: "seduta:\(id)", gruppo: "training", rilevanza: 0.95, alMinutoEsatto: true
-                    ))
-                }
-                if !feriale && x.tipo.t != "palestra" && attiva("weekend") {
-                    let dove = x.tapis.vero ? "Sul tapis" : (x.pista.vero ? "In pista 400m" : "All'aperto")
-                    let extra = notaCoach.map { " \($0)" } ?? ""
-                    training.append(Voce(
-                        id: "tr-w-\(id)", quando: Tempo.istante(g, "09:30"),
-                        titolo: "\(emoji) Corsa del weekend", sottotitolo: "\(x.titolo.t) · \(dett)",
-                        corpo: "\(dove), già sul Garmin.\(extra)", apri: "seduta:\(id)", gruppo: "training", rilevanza: 0.9, alMinutoEsatto: true
-                    ))
-                }
-                if attiva("minima") {
-                    let dopo = Tempo.istante(g, ora).addingTimeInterval(60 * 60)
-                    let quando = max(Tempo.istante(g, "18:30"), dopo)
-                    let m = x.versioneMinima
-                    let minima = m.isNull ? "20' facile" : (m.descrizione.str ?? m.titolo.t)
-                    if (m.minuti.int ?? 1) > 0 {
-                        training.append(Voce(
-                            id: "tr-s-\(id)", quando: quando,
-                            titolo: "⚡️ Non saltare: versione minima", sottotitolo: "\(x.titolo.t) · basta poco",
-                            corpo: "Anche solo \(minima) tiene viva la striscia. Tocca e falla partire ora.",
-                            apri: "seduta:\(id)", gruppo: "training", rilevanza: 0.9, alMinutoEsatto: true
-                        ))
-                    }
-                }
-            }
-            // La vigilia di un test
-            if let t = delGiorno.first(where: { ($0.tipo.t == "test" || $0.tipo.t == "gara") && $0.stato.t == "aperto" }), let id = t.id.str, attiva("test") {
-                let ora = t.ora.str ?? "10:00"
-                let colazione = Tempo.istante(g, ora).addingTimeInterval(-3 * 3600)
-                training.append(Voce(
-                    id: "tr-t-\(id)", quando: Tempo.istante(Tempo.piuGiorni(g, -1), "21:30"),
-                    titolo: "🏁 Domani è giorno di test", sottotitolo: "\(t.titolo.t) · ore \(ora)",
-                    corpo: "A letto entro le 23:30 😴 · Colazione alle \(Self.oraFmt.string(from: colazione)). Le gambe sono pronte.",
-                    apri: "seduta:\(id)", gruppo: "training", rilevanza: 0.95, alMinutoEsatto: true
-                ))
-            }
-            // Il riposo: 2' di collo
-            if delGiorno.isEmpty, !sedute.isEmpty, attiva("collo") {
-                training.append(Voce(
-                    id: "tr-r-\(g)", quando: Tempo.istante(g, "21:00"),
-                    titolo: "🧘‍♂️ 2 minuti di mobilità collo", sottotitolo: "Giorno di riposo · recupero attivo",
-                    corpo: "Due minuti adesso valgono oro domani. Scarica spalle e cervicale prima di dormire.",
-                    apri: "modulo:mobilita", gruppo: "training", rilevanza: 0.65, alMinutoEsatto: true
-                ))
-            }
-            // La domenica: il check-in
-            if gs == 0, !sedute.isEmpty, attiva("checkin") {
-                training.append(Voce(
-                    id: "tr-c-\(g)", quando: Tempo.istante(g, "20:00"),
-                    titolo: "📝 Check-in della settimana", sottotitolo: "Training · 1 minuto per il coach",
-                    corpo: "Sonno, peso, energie e sensazioni: compilalo ora così il coach adatta la prossima settimana.",
-                    apri: "modulo:allenamenti", gruppo: "training", rilevanza: 0.8, alMinutoEsatto: true
-                ))
-            }
-        }
-        // Al massimo 3 al giorno (le prime in ordine di ora), mai nel passato
-        var perGiorno: [String: Int] = [:]
-        for v in training.sorted(by: { $0.quando < $1.quando }) where v.quando > adesso {
-            let g = Notifiche.giorno.string(from: v.quando)
-            if perGiorno[g, default: 0] >= 3 { continue }
-            perGiorno[g, default: 0] += 1
-            voci.append(v)
-        }
-
-        // 4. Le note nuove del coach (Claude): subito
-        if attiva("note") {
-            let viste = Set(UserDefaults.standard.stringArray(forKey: "coach.noteViste") ?? [])
-            let nuove = Logica.s.chiama("allenamenti.regole.noteCoach").list.filter { !viste.contains($0.id.t) }
-            if !nuove.isEmpty {
-                if !viste.isEmpty {
-                    for n in nuove.prefix(3) {
-                        let sedId = n.sedutaId.str
-                        let dest = (sedId != nil && !sedId!.isEmpty) ? "seduta:\(sedId!)" : "modulo:allenamenti"
-                        let sotto = n.azione.str.map { "Piano aggiornato · \($0)" } ?? "Nota dal tuo coach"
-                        voci.append(Voce(
-                            id: "tr-n-\(n.id.t)", quando: adesso.addingTimeInterval(3),
-                            titolo: "🧠 Messaggio dal Coach", sottotitolo: sotto,
-                            corpo: n.testo.t, apri: dest, gruppo: "training", rilevanza: 1.0, alMinutoEsatto: false
-                        ))
-                    }
-                }
-                UserDefaults.standard.set(Array((Array(viste) + nuove.map { $0.id.t }).suffix(300)), forKey: "coach.noteViste")
-            } else if viste.isEmpty {
-                UserDefaults.standard.set(["-"], forKey: "coach.noteViste")
-            }
+            let sera = o > "17:00"
+            voci.append(Voce(id: id, quando: quando, titolo: sera ? "Sei indietro con lo studio" : "Da studiare oggi", sottotitolo: "",
+                             corpo: n.corpo.t.replacingOccurrences(of: "Oggi per Rank: ", with: "").replacingOccurrences(of: " · ", with: ", "),
+                             apri: "modulo:rank", gruppo: "rank", rilevanza: 0.8, alMinutoEsatto: true))
         }
         DispatchQueue.main.async { GarminBridge.inviaAutomatico() }
 
@@ -389,9 +216,8 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         guard let primo = nuovi.first else { return }
         segnaVassoioVisto(nuovi.map { $0.id.t })
         let c = UNMutableNotificationContent()
-        c.title = "📥 Dal PC su iPhone"
-        c.subtitle = nuovi.count == 1 ? primo.nome.t : "\(nuovi.count) nuovi file pronti"
-        c.body = nuovi.count == 1 ? "Tocca per aprire subito il Vassoio." : nuovi.prefix(3).map { $0.nome.t }.joined(separator: " · ")
+        c.title = nuovi.count == 1 ? "Un file dal PC" : "\(nuovi.count) file dal PC"
+        c.body = nuovi.prefix(3).map { $0.nome.t }.joined(separator: ", ")
         c.sound = .default
         c.threadIdentifier = "vassoio"
         c.relevanceScore = 0.9
