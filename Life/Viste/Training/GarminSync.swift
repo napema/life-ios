@@ -115,6 +115,30 @@ enum GarminBridge {
     /// (icona verde solo se Garmin l'ha ricevuta). Al massimo uno ogni 3 minuti, se non è forzato.
     private static var ultimoGiro = Date.distantPast
     private static var inCorso = false
+    /// Quando è cominciata questa apertura (avvio, ritorno in primo piano, giro in sottofondo), in ms.
+    private static var apertura = Date().timeIntervalSince1970 * 1000
+
+    /// Una nuova apertura: le sedute vanno rilette prima del prossimo giro.
+    @MainActor
+    static func nuovaApertura() { apertura = Date().timeIntervalSince1970 * 1000 }
+
+    /// Il giro scrive lo stato Garmin dentro le sedute: parte solo dopo che in questa apertura
+    /// «allenamenti» è stato letto da Supabase. Prima la copia locale può essere vecchia, e
+    /// confrontarla con Intervals la riscriverebbe sopra le modifiche di Claude o di Perf.
+    private static func attendiLettura(secondi: Double = 30) async -> Bool {
+        let da = await MainActor.run { apertura }
+        let fine = Date().addingTimeInterval(secondi)
+        var spinta = false
+        while Date() < fine, !Task.isCancelled {
+            if await MainActor.run(body: { Logica.s.lettoDopo("allenamenti", da) }) { return true }
+            if !spinta {
+                spinta = true
+                await MainActor.run { Logica.s.sincronizza() }
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        return false
+    }
     @MainActor
     static func inviaAutomatico() { Task { await giro() } }
 
@@ -129,6 +153,14 @@ enum GarminBridge {
             return true
         }
         guard pronto else { return nil }
+        guard await attendiLettura() else {
+            // Niente lettura (offline, Supabase lento): nessuno stato Garmin su dati vecchi, si riprova al prossimo giro
+            await MainActor.run {
+                inCorso = false
+                ultimoGiro = .distantPast
+            }
+            return nil
+        }
         let esito = await sincronizzaCorse(giorni: 14)
         let lista = await MainActor.run { tra("regole.daInviareGarmin", .str(Tempo.oggi())).list }
         for s in lista.prefix(10) { _ = await inviaSeduta(s) }
