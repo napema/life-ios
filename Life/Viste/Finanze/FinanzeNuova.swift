@@ -64,11 +64,12 @@ struct Kpi: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(eti).font(.footnote).foregroundStyle(Color.secondarioLife).lineLimit(1)
-            Text(valore).font(.system(size: 26, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-            if let nota { Text(nota).font(.footnote).monospacedDigit().foregroundStyle(tono ?? Color.secondarioLife).lineLimit(1).minimumScaleFactor(0.8) }
+            Spacer(minLength: 2)
+            Text(valore).font(.system(size: 26, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6).contentTransition(.numericText())
+            Text(nota ?? " ").font(.footnote).monospacedDigit().foregroundStyle(tono ?? Color.secondarioLife).lineLimit(1).minimumScaleFactor(0.8)
         }
         .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 102, maxHeight: 102, alignment: .topLeading)
         .vetroLife()
     }
 }
@@ -182,7 +183,7 @@ struct LineaCiclo: View {
     }
 
     private func etichettaGiorno(_ d: Int, primo: Bool) -> String {
-        let iso = Logica.s.chiama("ui.piuGiorni", .str(da), J.num(Double(d - 1))).t
+        let iso = Tempo.piuGiorni(da, d - 1)
         guard iso.count >= 10 else { return "\(d)" }
         let g = Int(iso.dropFirst(8).prefix(2)) ?? d
         return primo || g == 1 ? gm(iso) : "\(g)"
@@ -304,7 +305,7 @@ struct Riepilogo: View {
     private var fogli: Fogli { .s }
 
     var body: some View {
-        let oggi = Logica.s.chiama("ui.oggiISO")
+        let oggi = J.str(Tempo.oggi())
         let ciclo = fin("calcolo.cicloDi", oggi)
         let pk = fin("calcolo.pocketConSaldi").list
         let q = fin("piano.quotaDi", oggi)
@@ -316,9 +317,13 @@ struct Riepilogo: View {
         let arrivo = fin("piano.inArrivoDiviso", 14, oggi)
         let stipendio = fin("stipendio.stipendioAtteso", oggi)
         let totale = pk.reduce(0) { $0 + $1.saldoVero.d }
-        let nLista = fin("dati.stato").lista.list.filter { !$0.del.vero && ($0.stato.t == "attesa" || $0.stato.isNull) }.count
+        let statoDati = fin("dati.stato")
+        let nLista = statoDati.lista.list.filter { !$0.del.vero && ($0.stato.t == "attesa" || $0.stato.isNull) }.count
+        let pacAttivo: Bool? = statoDati.ricorrenti.list
+            .first { !$0.del.vero && ($0.id.t == "pac-vwce" || $0.nome.t.contains("PAC")) }
+            .map { $0.attivo.isNull || $0.attivo.vero }
 
-        VStack(alignment: .leading, spacing: 22) {
+        Group {
             oggiVista(q, configurato: configurato)
             if configurato {
                 cicloVista(quadro, da: ciclo["da"].t)
@@ -328,7 +333,7 @@ struct Riepilogo: View {
             if configurato { daFare(dati) }
             if !avvisi.isEmpty { daControllare(avvisi) }
             Prossimi(arrivo: arrivo, stipendio: stipendio, oggi: oggi.t)
-            soldi(pk, totale: totale, piano: dati.piano, oggi: oggi)
+            soldi(pk, totale: totale, piano: dati.piano, oggi: oggi, pacAttivo: pacAttivo)
             Carta {
                 RigaFin(titolo: "Lista d'attesa", valore: nLista > 0 ? "\(nLista)" : nil, freccia: true) { fogli.apri(.lista) }
             }
@@ -345,18 +350,37 @@ struct Riepilogo: View {
         } else {
             let oltre = q.resta.d < 0
             let quota = q.quota.d > 0 ? min(1, q.speso.d / q.quota.d) : 1
-            VStack(spacing: 6) {
-                Text(oltre ? "Oltre la quota di oggi" : "Oggi puoi spendere").font(.subheadline).foregroundStyle(oltre ? Color.pericoloLife : Color.secondarioLife)
-                Text(euro(q.resta)).font(.system(size: 56, weight: .bold)).monospacedDigit().foregroundStyle(oltre ? Color.pericoloLife : Color.primary).lineLimit(1).minimumScaleFactor(0.6)
+            VStack(spacing: 8) {
+                Text(oltre ? "Oltre la quota di oggi" : "Oggi puoi spendere")
+                    .font(.subheadline)
+                    .foregroundStyle(oltre ? Color.pericoloLife : Color.secondarioLife)
+                Text(euro(q.resta))
+                    .font(.system(size: 56, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(oltre ? Color.pericoloLife : Color.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .contentTransition(.numericText())
+                Text(oltre ? "Oltre quota" : "In linea")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(oltre ? Color.pericoloLife : Color.successoLife)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background((oltre ? Color.pericoloLife : Color.successoLife).opacity(0.14), in: Capsule())
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color(uiColor: .tertiarySystemFill))
-                        Capsule().fill(oltre ? Color.pericoloLife : accentoFinanze).frame(width: g.size.width * quota)
+                        Capsule().fill(oltre ? Color.pericoloLife : accentoFinanze)
+                            .frame(width: g.size.width * quota)
+                            .animation(.spring(response: 0.45, dampingFraction: 0.85), value: quota)
                     }
                 }
                 .frame(width: 220, height: 6)
-                .padding(.top, 4)
-                Text("spesi \(euro(q.speso)) di \(euro(q.quota))").font(.footnote).monospacedDigit().foregroundStyle(Color.secondarioLife)
+                .padding(.top, 2)
+                Text("spesi \(euro(q.speso)) di \(euro(q.quota))")
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(Color.secondarioLife)
             }
             .frame(maxWidth: .infinity)
             .padding(.top, 6)
@@ -373,7 +397,7 @@ struct Riepilogo: View {
                     Text("giorno \(q.giorno.int ?? 0) di \(q.giorni.int ?? 0)").font(.caption).foregroundStyle(Color.secondarioLife)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(euro(q.speso, tondo: true)).font(.system(size: 32, weight: .semibold)).monospacedDigit()
+                    Text(euro(q.speso, tondo: true)).font(.system(size: 32, weight: .semibold)).monospacedDigit().contentTransition(.numericText())
                     if q.budget.d > 0 { Text("di \(euro(q.budget, tondo: true))").font(.subheadline).monospacedDigit().foregroundStyle(Color.secondarioLife) }
                     Spacer()
                     if q.attendibile.vero {
@@ -384,7 +408,7 @@ struct Riepilogo: View {
             }
             .foregroundStyle(Color.primary)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StilePremuto())
     }
 
     private func consiglioVista(_ c: J) -> some View {
@@ -489,15 +513,14 @@ struct Riepilogo: View {
         }
     }
 
-    private func notaPocket(_ p: J, piano: J) -> String {
+    private func notaPocket(_ p: J, piano: J, pacAttivo: Bool?) -> String {
         let id = p.id.t
         let tasso = p.tasso.isNull ? (id == "cassa" ? 2.75 : 0) : p.tasso.d
         let conTasso = { (t: String) in tasso > 0 ? "\(t) · \(String(format: "%g", tasso).replacingOccurrences(of: ".", with: ","))%" : t }
         if let n = notaFissa[id] { return n }
         if id == "fisse" { return piano.fisse.copertoFinoA.isNull ? "addebiti automatici" : "ok fino al \(gm(piano.fisse.copertoFinoA.t))" }
         if id == "invest" {
-            let pac = fin("dati.stato").ricorrenti.list.first { !$0.del.vero && ($0.id.t == "pac-vwce" || $0.nome.t.contains("PAC")) }
-            return pac.map { $0.attivo.isNull || $0.attivo.vero ? "PAC acceso" : "PAC spento" } ?? "investiti"
+            return pacAttivo.map { $0 ? "PAC acceso" : "PAC spento" } ?? "investiti"
         }
         if p.ruolo.t == "vita" || (id == "cassa" && p.ruolo.t.isEmpty) { return conTasso("le prossime settimane") }
         if p.ruolo.t == "riserva" || p.tipo.t == "riserva" { return conTasso("riserva") }
@@ -505,23 +528,39 @@ struct Riepilogo: View {
         return conTasso("da parte")
     }
 
-    private func soldi(_ pk: [J], totale: Double, piano: J, oggi: J) -> some View {
+    private func soldi(_ pk: [J], totale: Double, piano: J, oggi: J, pacAttivo: Bool?) -> some View {
         let all = fin("chiusura.allineamento", oggi)
         return VStack(alignment: .leading, spacing: 8) {
             Titoletto(testo: "I soldi", coda: euro(totale, tondo: true))
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 ForEach(pk, id: \.id) { p in
-                    Button { fogli.apri(.pocket) } label: {
-                        VStack(alignment: .leading, spacing: 3) {
+                    Button {
+                        tocco()
+                        fogli.apri(.pocket)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 0) {
                             Text(p.nome.t).font(.footnote).foregroundStyle(Color.secondarioLife).lineLimit(1)
-                            Text(euro(p.saldoVero, tondo: true)).font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(p.saldoVero.d < 0 ? Color.pericoloLife : Color.primary).lineLimit(1).minimumScaleFactor(0.7)
-                            Text(notaPocket(p, piano: piano)).font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1).minimumScaleFactor(0.8)
+                            Spacer(minLength: 4)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(euro(p.saldoVero, tondo: true))
+                                    .font(.title3.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(p.saldoVero.d < 0 ? Color.pericoloLife : Color.primary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                                    .contentTransition(.numericText())
+                                Text(notaPocket(p, piano: piano, pacAttivo: pacAttivo))
+                                    .font(.caption)
+                                    .foregroundStyle(Color.secondarioLife)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
                         }
                         .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: 96, maxHeight: 96, alignment: .topLeading)
                         .vetroLife()
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StilePremuto())
                 }
             }
             Button { fogli.apri(.chiusura) } label: {
@@ -698,9 +737,9 @@ struct AnalisiFinanze: View {
     private let giorniBrevi = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"]
 
     var body: some View {
-        let oggi = Logica.s.chiama("ui.oggiISO")
+        let oggi = J.str(Tempo.oggi())
         let ciclo = fin("analisi.cicloPerIndice", .str(indice), oggi)
-        let iso = oggi.t > ciclo["a"].t ? Logica.s.chiama("ui.piuGiorni", ciclo["a"], 1) : oggi
+        let iso = oggi.t > ciclo["a"].t ? J.str(Tempo.piuGiorni(ciclo["a"].t, 1)) : oggi
         let q = fin("notato.quadroCiclo", ciclo, oggi)
 
         if q.speso.d == 0, q.fuoriPiano.n.d == 0, oggi.t > ciclo["a"].t {

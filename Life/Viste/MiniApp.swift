@@ -284,7 +284,7 @@ struct BarraGestiFinanze: View {
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StilePremuto())
     }
 
     var body: some View {
@@ -406,19 +406,27 @@ struct GrigliaApp: View {
                         tocco()
                         Instradatore.s.apri(m, da: "griglia")
                     } label: {
-                        VStack(alignment: .leading, spacing: 10) {
-                            IconaApp(modulo: m, lato: 52)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(m.nome).font(.headline).foregroundStyle(Color.primary)
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(alignment: .top) {
+                                IconaApp(modulo: m, lato: 48)
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color.terziarioLife)
+                                    .padding(.top, 4)
+                            }
+                            Spacer(minLength: 8)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(m.nome).font(.headline).foregroundStyle(Color.primary).lineLimit(1)
                                 Text(stato(m, carte, oggi).isEmpty ? " " : stato(m, carte, oggi)).font(.footnote).foregroundStyle(Color.secondarioLife).lineLimit(1)
                             }
                         }
                         .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: 122, maxHeight: 122, alignment: .topLeading)
                         .vetroLife()
                         .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StilePremuto())
                     .matchedTransitionSource(id: "griglia.\(m.id)", in: zoom)
                 }
             }

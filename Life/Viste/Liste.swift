@@ -31,6 +31,7 @@ struct VistaOggi: View {
     @ObservedObject private var archivio = Archivio.s
     @ObservedObject private var notifiche = Notifiche.s
     @State private var tag: String?
+    @State private var mostraFatti = false
 
     var body: some View {
         let _ = archivio.versione
@@ -47,10 +48,14 @@ struct VistaOggi: View {
         let ctx: [String: J] = ["due_at": due, "due_has_time": false, "someday": false, "evening": false]
         var ctxSera = ctx
         ctxSera["evening"] = true
-        let fatti = tasks.filter { !$0.completed_at.isNull && $0.deleted_at.isNull && Tempo.dataRoma($0.completed_at.str) == oggi }.count
+        let fattiLista = tasks.filter { !$0.completed_at.isNull && $0.deleted_at.isNull && Tempo.dataRoma($0.completed_at.str) == oggi }.sorted { $0.completed_at.t > $1.completed_at.t }
+        let fatti = fattiLista.count
+        let totaleGiorno = tutti.count + fatti
+        let frazione = totaleGiorno == 0 ? 0 : Double(fatti) / Double(totaleGiorno)
+        let chiuso = tutti.isEmpty && fatti > 0
         let (_, m, d) = Tempo.parti(oggi)
-        var sotto = "\(Tempo.settimanaLunga[Tempo.giornoSettimana(oggi)].maiuscola) \(d) \(Tempo.mesiBrevi[m - 1]) · "
-        sotto += tutti.isEmpty ? "niente da fare" : "\(tutti.count) da fare"
+        let dataTitolo = "\(Tempo.settimanaLunga[Tempo.giornoSettimana(oggi)].maiuscola) \(d) \(Tempo.mesiBrevi[m - 1])"
+        var sotto = tutti.isEmpty ? (fatti > 0 ? "Tutto completato per oggi" : "Niente da fare") : "\(tutti.count) da fare"
         if fatti > 0 { sotto += " · \(fatti) fatti" }
         var gruppi: [GruppoTask] = []
         if !ritardo.isEmpty { gruppi.append(GruppoTask(id: "late", titolo: "In ritardo  \(ritardo.count)", coloreTitolo: .pericoloLife, tasks: ritardo, contesto: ctx)) }
@@ -61,11 +66,37 @@ struct VistaOggi: View {
         return ListaTask(
             gruppi: gruppi,
             opzioni: OpzioniRiga(mostraProgetto: true),
-            vuoto: "Niente in programma per oggi",
-            iconaVuoto: "star",
+            vuoto: chiuso ? "Tutto completato!" : "Niente in programma per oggi",
+            iconaVuoto: chiuso ? "checkmark.seal.fill" : "star",
             contestoNuovo: ctx,
-            testata: AnyView(VStack(alignment: .leading, spacing: 10) {
-                Text(sotto).font(.subheadline).foregroundStyle(Color.secondarioLife)
+            testata: AnyView(VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 14) {
+                    ZStack {
+                        Anello(valore: frazione, misura: 48, spessore: 5.5, colore: chiuso ? .successoLife : .accentoLife)
+                        if chiuso {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundStyle(Color.successoLife)
+                        } else {
+                            Text("\(fatti)/\(max(totaleGiorno, 0))")
+                                .font(.caption2.weight(.bold))
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(dataTitolo)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                        Text(sotto)
+                            .font(.footnote)
+                            .foregroundStyle(chisoColore(chiuso))
+                            .contentTransition(.numericText())
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(14)
+                .vetroLife(20)
                 if notifiche.permesso == .notDetermined {
                     Button {
                         notifiche.chiediPermesso()
@@ -76,13 +107,59 @@ struct VistaOggi: View {
                             .padding(12)
                             .background(Color.accentoLife.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StilePremuto())
                 }
                 FiltroTag(tasks: tutti, tag: $tag)
-            })
+            }),
+            coda: fattiLista.isEmpty ? nil : AnyView(
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        toccoSelezione()
+                        withAnimation(.snappy(duration: 0.25)) { mostraFatti.toggle() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(Color.successoLife)
+                            Text("Completati oggi")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.secondarioLife)
+                            Text("\(fatti)")
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(Color.secondarioLife)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                            Spacer()
+                            Image(systemName: mostraFatti ? "chevron.down" : "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.terziarioLife)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .vetroLife(16)
+                    }
+                    .buttonStyle(StilePremuto())
+                    if mostraFatti {
+                        VStack(spacing: 0) {
+                            ForEach(Array(fattiLista.enumerated()), id: \.element.id) { i, t in
+                                if i > 0 { Divider().padding(.leading, 46) }
+                                RigaTask(task: t, opzioni: OpzioniRiga(mostraProgetto: true))
+                                    .opacity(0.65)
+                                    .padding(.horizontal, 8)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .vetroLife(18)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+            )
         )
         .navigationTitle("Oggi")
     }
+
+    private func chisoColore(_ chiuso: Bool) -> Color { chiuso ? .successoLife : .secondarioLife }
 }
 
 // MARK: Programmate
@@ -190,6 +267,7 @@ struct VistaListe: View {
                         conConteggio("Registro", "checkmark.square.fill", .successoLife, 0)
                     }
                 }
+                .listRowBackground(Color.cartaLife.opacity(0.84))
                 Section("Progetti") {
                     ForEach(progetti.filter { !$0.is_inbox.vero && $0.area_id.isNull }, id: \.id) { riga($0, tasks, aperti) }
                     Button {
@@ -198,11 +276,13 @@ struct VistaListe: View {
                         }
                     } label: { Label("Nuovo progetto", systemImage: "plus") }
                 }
+                .listRowBackground(Color.cartaLife.opacity(0.84))
                 ForEach(Azioni.aree, id: \.id) { a in
                     Section(a.name.t) {
                         NavigationLink { VistaArea(idArea: a.id.t) } label: { Label("Tutta l'area", systemImage: "square.grid.2x2").foregroundStyle(Color.primary) }
                         ForEach(progetti.filter { $0.area_id == a.id }, id: \.id) { riga($0, tasks, aperti) }
                     }
+                    .listRowBackground(Color.cartaLife.opacity(0.84))
                 }
                 Section("Calendari") {
                     ForEach(Azioni.sorgenti) { c in
@@ -212,13 +292,16 @@ struct VistaListe: View {
                         rigaCalendario("Promemoria", .accentoLife, preferenze.promemoriaInCalendario, "To do")
                     }
                 }
+                .listRowBackground(Color.cartaLife.opacity(0.84))
                 Section {
                     NavigationLink { VistaCestino() } label: { Label("Cestino", systemImage: "trash").foregroundStyle(Color.primary) }
                 } footer: {
                     Text(statoSync).frame(maxWidth: .infinity, alignment: .center).padding(.top, 8)
                 }
+                .listRowBackground(Color.cartaLife.opacity(0.84))
             }
         }
+        .fondoLife()
         .navigationTitle("Liste")
         .searchable(text: $cerca, prompt: "Cerca")
     }
@@ -232,14 +315,23 @@ struct VistaListe: View {
     }
 
     private func conConteggio(_ nome: String, _ icona: String, _ colore: Color, _ n: Int) -> some View {
-        HStack {
-            Label {
-                Text(nome)
-            } icon: {
-                Image(systemName: icona).foregroundStyle(colore)
-            }
+        HStack(spacing: 12) {
+            Image(systemName: icona)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(colore)
+                .frame(width: 28, height: 28)
+                .background(colore.opacity(0.16), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Text(nome)
             Spacer()
-            if n > 0 { Text("\(n)").foregroundStyle(Color.secondarioLife) }
+            if n > 0 {
+                Text("\(n)")
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.secondarioLife)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+            }
         }
     }
 

@@ -95,7 +95,7 @@ struct VistaRank: View {
     var body: some View {
         let _ = logica.versione
         let q = rk("quadro")
-        return Pagina {
+        return Pagina(colore: gialloRank) {
             switch scheda {
             case "voti": storicoVoti(q)
             case "andamento": andamento(q)
@@ -103,6 +103,7 @@ struct VistaRank: View {
             default: quadro(q)
             }
         }
+        .refreshable { Logica.s.sincronizza() }
         .navigationTitle(titoloNav)
         .toolbar {
             if scheda == "quadro" || scheda == "voti" {
@@ -165,7 +166,7 @@ struct VistaRank: View {
                     Anello(valore: frac, misura: 76, spessore: 8, colore: col)
                     VStack(spacing: 0) {
                         Text(media.map { virgola($0, 1) } ?? "—")
-                            .font(.title3.weight(.bold)).monospacedDigit()
+                            .font(.title3.weight(.bold)).monospacedDigit().contentTransition(.numericText())
                         Text("/ 30").font(.caption2).foregroundStyle(Color.secondarioLife)
                     }
                 }
@@ -195,20 +196,25 @@ struct VistaRank: View {
     private func pillolaMedia(_ eti: String, _ media: Double?, _ n: Int, _ col: Color) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(eti).font(.caption2).foregroundStyle(Color.secondarioLife).lineLimit(1)
+            Spacer(minLength: 2)
             Text(media.map { virgola($0, 1) } ?? "—")
                 .font(.headline).monospacedDigit()
                 .foregroundStyle(media != nil ? col : Color.terziarioLife)
-            Text(n > 0 ? "\(n) voti" : "nessuno").font(.caption2).foregroundStyle(Color.terziarioLife)
+                .contentTransition(.numericText())
+            Text(n > 0 ? "\(n) voti" : "nessuno").font(.caption2).foregroundStyle(Color.terziarioLife).lineLimit(1)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 74, maxHeight: 74, alignment: .topLeading)
         .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
 
     @ViewBuilder
     private func prossimaCard(_ p: J) -> some View {
-        Button { aperta = ProvaAperta(p: p) } label: {
+        Button {
+            tocco()
+            aperta = ProvaAperta(p: p)
+        } label: {
             Carta {
                 HStack(alignment: .firstTextBaseline) {
                     Text("PROSSIMA PROVA").font(.caption.weight(.semibold)).foregroundStyle(Color.secondarioLife)

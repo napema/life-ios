@@ -61,7 +61,30 @@ func coloreCat(_ id: String?) -> Color {
 func nomePocket(_ id: String?) -> String {
     ["principale": "Principale", "contanti": "Contanti", "cassa": "Cassa", "fisse": "Fisse", "ing": "ING", "fondo": "Fondo", "cassa.vita": "Cassa · vita", "cassa.riserva": "Riserva", "cassa.desideri": "Desideri", "invest": "Trade Republic"][id ?? ""] ?? id ?? ""
 }
-func etichettaTipo(_ t: String) -> String { fin("dati.TIPI")[t].nome.t }
+private let nomiTipo: [String: String] = [
+    "out": "Uscita",
+    "in": "Entrata",
+    "rimb": "Rimborso",
+    "reso": "Reso",
+    "giro": "Giroconto",
+    "extra": "Ricarica extra",
+]
+
+private let emojiCategorie: [String: String] = [
+    "fisse": "📄",
+    "casa": "🏠",
+    "auto": "🚗",
+    "spesa": "🛒",
+    "trasporti": "🚆",
+    "cibo": "🍝",
+    "cura": "🧼",
+    "svago": "🎟️",
+    "acc": "🏦",
+    "risp": "🌱",
+]
+
+func etichettaTipo(_ t: String) -> String { nomiTipo[t] ?? t }
+func emojiCat(_ id: String?) -> String { emojiCategorie[id ?? ""] ?? "•" }
 func testoDa(_ c: Double) -> String { c == 0 ? "" : String(format: "%.2f", c / 100).replacingOccurrences(of: ".", with: ",") }
 func pulisciImporto(_ v: String) -> String {
     var s = v.replacingOccurrences(of: ".", with: ",").filter { $0.isNumber || $0 == "," }
@@ -81,8 +104,8 @@ func glm(_ iso: String) -> String { let p = parteData(iso); return "\(p.0) \(p.1
 func glma(_ iso: String) -> String { let p = parteData(iso); return "\(p.1) \(p.2) \(p.3)" }
 func plurale(_ n: Double, _ a: String, _ b: String) -> String { "\(Int(n)) \(Int(n) == 1 ? a : b)" }
 func plurale(_ v: J, _ a: String, _ b: String) -> String { plurale(v.d, a, b) }
-func dataUmana(_ iso: String) -> String { Logica.s.chiama("ui.dataUmana", .str(iso)).t }
-func dataBreve(_ iso: String) -> String { Logica.s.chiama("ui.dataBreve", .str(iso)).t }
+func dataUmana(_ iso: String) -> String { Tempo.etichetta(iso) }
+func dataBreve(_ iso: String) -> String { Tempo.breve(iso) }
 func nuovoIdLogica(_ p: String) -> String { Logica.s.chiama("ui.nuovoId", .str(p)).t }
 func avviso(_ t: String, errore: Bool = false) { Logica.s.mostra(t, errore ? "errore" : "info") }
 func celebra(_ t: String) { Logica.s.mostra(t, "festa") }
@@ -153,7 +176,7 @@ struct VistaFinanze: View {
 
     var body: some View {
         let _ = logica.versione
-        return Pagina {
+        return Pagina(colore: accentoFinanze) {
 
             if scheda == "movimenti" || scheda == "analisi" { selettoreCiclo }
 
@@ -162,7 +185,9 @@ struct VistaFinanze: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(filtri, id: \.0) { f in
-                            Pillola(testo: f.1, attiva: filtro == f.0, colore: accentoFinanze) { filtro = f.0 }
+                            Pillola(testo: f.1, attiva: filtro == f.0, colore: accentoFinanze) {
+                                withAnimation(.snappy(duration: 0.22)) { filtro = f.0 }
+                            }
                         }
                     }
                 }
@@ -175,6 +200,7 @@ struct VistaFinanze: View {
                 Riepilogo()
             }
         }
+        .refreshable { Logica.s.sincronizza() }
         .navigationTitle(scheda == "movimenti" ? "Movimenti" : scheda == "analisi" ? "Analisi" : scheda == "altro" ? "Altro" : "Finanze")
         .toolbar {
             Button { fogli.apri(.pocket) } label: { Image(systemName: "wallet.pass") }
@@ -195,18 +221,65 @@ struct VistaFinanze: View {
         let primo = fin("analisi.primoCiclo").indice.t
         let visto = fin("calcolo.spostaCiclo", .str(cicloCorrente), 0)
         return HStack {
-            Button { ciclo = fin("calcolo.spostaCiclo", .str(cicloCorrente), -1).indice.t } label: { Image(systemName: "chevron.left") }
-                .disabled(cicloCorrente <= primo)
-            Spacer()
-            Button { ciclo = ora } label: {
-                Text(fin("calcolo.nomeCiclo", visto).t).font(.subheadline.weight(.semibold)).monospacedDigit()
-                    + Text(cicloCorrente == ora ? " · in corso" : "").font(.subheadline).foregroundColor(Color.secondarioLife)
+            Button {
+                toccoSelezione()
+                withAnimation(.snappy(duration: 0.25)) {
+                    ciclo = fin("calcolo.spostaCiclo", .str(cicloCorrente), -1).indice.t
+                }
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 40, height: 36)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StilePremuto())
+            .disabled(cicloCorrente <= primo)
             Spacer()
-            Button { ciclo = fin("calcolo.spostaCiclo", .str(cicloCorrente), 1).indice.t } label: { Image(systemName: "chevron.right") }
-                .disabled(cicloCorrente >= ora)
+            Button {
+                toccoSelezione()
+                withAnimation(.snappy(duration: 0.25)) { ciclo = ora }
+            } label: {
+                (Text(fin("calcolo.nomeCiclo", visto).t).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    + Text(cicloCorrente == ora ? " · in corso" : "").font(.subheadline).foregroundColor(Color.secondarioLife))
+                    .contentTransition(.numericText())
+            }
+            .buttonStyle(StilePremuto())
+            Spacer()
+            Button {
+                toccoSelezione()
+                withAnimation(.snappy(duration: 0.25)) {
+                    ciclo = fin("calcolo.spostaCiclo", .str(cicloCorrente), 1).indice.t
+                }
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 40, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(StilePremuto())
+            .disabled(cicloCorrente >= ora)
         }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 4)
+        .vetroLife(16)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 28)
+                .onEnded { g in
+                    guard abs(g.translation.width) > abs(g.translation.height) else { return }
+                    if g.translation.width > 36, cicloCorrente > primo {
+                        toccoSelezione()
+                        withAnimation(.snappy(duration: 0.25)) {
+                            ciclo = fin("calcolo.spostaCiclo", .str(cicloCorrente), -1).indice.t
+                        }
+                    } else if g.translation.width < -36, cicloCorrente < ora {
+                        toccoSelezione()
+                        withAnimation(.snappy(duration: 0.25)) {
+                            ciclo = fin("calcolo.spostaCiclo", .str(cicloCorrente), 1).indice.t
+                        }
+                    }
+                }
+        )
         .tint(accentoFinanze)
     }
 }
@@ -334,37 +407,48 @@ struct VistaPianoTravasi: View {
 
 struct RigaMovimento: View {
     let m: J
+    var catNome: String? = nil
+    var importoEffettivo: Double? = nil
+    var origineNota: String? = nil
+
     var body: some View {
         let tipo = m.tipo.t
-        let cat = fin("dati.categoriaPerId", m.cat)
-        let eff = fin("calcolo.importoEffettivo", m).d
-        let origine: J = m.rif.vero ? (fin("dati.movimentiVivi").list.first { $0.id == m.rif } ?? .null) : .null
+        let nomeCat = catNome ?? fin("dati.categoriaPerId", m.cat).nome.str
+        let eff = importoEffettivo ?? (tipo == "out" ? fin("calcolo.importoEffettivo", m).d : m.imp.d)
+        let notaOrigine: String? = {
+            if let origineNota { return origineNota.isEmpty ? nil : origineNota }
+            guard m.rif.vero else { return nil }
+            return fin("dati.movimentiVivi").list.first { $0.id == m.rif }?.nota.str
+        }()
         let segno = ["in": "+", "out": "−", "extra": "−", "giro": "", "rimb": "+", "reso": "+"][tipo] ?? "−"
         let tinta: Color = tipo == "out" ? coloreCat(m.cat.str) : tipo == "in" ? verdeEntrata : tipo == "extra" ? .pericoloLife : Color(hex: "#8E8E93")
-        let simbolo = tipo == "out" ? fin("dati.emojiCat", m.cat).t : tipo == "in" ? "↓" : tipo == "extra" ? "!" : tipo == "giro" ? "⇄" : "↩"
+        let simbolo = tipo == "out" ? emojiCat(m.cat.str) : tipo == "in" ? "↓" : tipo == "extra" ? "!" : tipo == "giro" ? "⇄" : "↩"
         let entra = ["in", "rimb", "reso"].contains(tipo)
-        Button { Fogli.s.apri(.dettaglio(m.id.t)) } label: {
+        Button {
+            tocco()
+            Fogli.s.apri(.dettaglio(m.id.t))
+        } label: {
             HStack(spacing: 10) {
                 Text(simbolo).font(.subheadline).foregroundStyle(tinta).frame(width: 32, height: 32).background(tinta.opacity(0.18), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
-                        Text(m.nota.vero ? m.nota.t : etichettaTipo(tipo)).font(.subheadline).lineLimit(1)
+                        Text(m.nota.vero ? m.nota.t : etichettaTipo(tipo)).font(.subheadline.weight(.medium)).lineLimit(1)
                         if tipo == "out", m.ecc.vero { etichetta("straordinaria", arancioneAvviso) }
                         if tipo == "extra" { etichetta("sforamento", .pericoloLife) }
                         if m.rivedi.vero { etichetta("da rivedere", Color(hex: "#AF52DE")) }
                     }
-                    Text(descrivi(tipo, cat, origine)).font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1)
+                    Text(descrivi(tipo, nomeCat, notaOrigine)).font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1)
                 }
                 Spacer(minLength: 6)
                 VStack(alignment: .trailing, spacing: 0) {
-                    Text("\(segno)\(euro(tipo == "out" ? eff : m.imp.d))").font(.subheadline).monospacedDigit().foregroundStyle(entra ? verdeEntrata : Color.primary)
+                    Text("\(segno)\(euro(tipo == "out" ? eff : m.imp.d))").font(.subheadline.weight(.medium)).monospacedDigit().foregroundStyle(entra ? verdeEntrata : Color.primary)
                     if tipo == "out", eff != m.imp.d { Text("lordo \(euro(m.imp))").font(.caption2).foregroundStyle(Color.secondarioLife) }
                 }
             }
-            .padding(.vertical, 3)
+            .padding(.vertical, 5)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StilePremuto())
         .contextMenu {
             Button { Fogli.s.apri(.dettaglio(m.id.t)) } label: { Label("Apri", systemImage: "arrow.up.forward.square") }
             Button { Fogli.s.apri(.movimento(m, tipo, nil)) } label: { Label("Modifica", systemImage: "pencil") }
@@ -380,13 +464,13 @@ struct RigaMovimento: View {
         Text(t).font(.caption2.weight(.medium)).foregroundStyle(c).padding(.horizontal, 5).padding(.vertical, 1).background(c.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
     }
 
-    private func descrivi(_ t: String, _ cat: J, _ origine: J) -> String {
+    private func descrivi(_ t: String, _ nomeCat: String?, _ notaOrigine: String?) -> String {
         switch t {
-        case "out": return (cat.nome.str ?? "—") + (m.sub.vero ? " · \(m.sub.t)" : "")
+        case "out": return (nomeCat ?? "—") + (m.sub.vero ? " · \(m.sub.t)" : "")
         case "in": return "Entrata"
         case "giro": return "Giroconto tra pocket"
         case "extra": return "Ricarica fuori budget"
-        default: return etichettaTipo(t) + (origine.isNull ? " · non agganciato" : " → \(origine.nota.t)")
+        default: return etichettaTipo(t) + (notaOrigine.map { " → \($0)" } ?? " · non agganciato")
         }
     }
 }
@@ -394,33 +478,137 @@ struct RigaMovimento: View {
 struct ListaMovimenti: View {
     let indice: String
     let filtro: String
+
+    private struct GruppoGiorno: Identifiable {
+        let giorno: String
+        let movs: [J]
+        let netto: Double
+        var id: String { giorno }
+    }
+
     var body: some View {
-        var ms = fin("calcolo.movimentiDelCiclo", fin("analisi.cicloPerIndice", .str(indice))).list
-        switch filtro {
-        case "altri": ms = ms.filter { ["giro", "rimb", "reso"].contains($0.tipo.t) }
-        case "ecc": ms = ms.filter { $0.tipo.t == "out" && $0.ecc.vero }
-        case "out": ms = ms.filter { $0.tipo.t == "out" && !$0.ecc.vero }
-        case "tutti": break
-        default: ms = ms.filter { $0.tipo.t == filtro }
+        let stato = fin("dati.stato")
+        let ciclo = fin("analisi.cicloPerIndice", .str(indice))
+        let da = ciclo["da"].t
+        let a = ciclo["a"].t
+
+        var catsPerId: [String: String] = [:]
+        for c in stato.cats.list {
+            if let id = c.id.str, let nome = c.nome.str { catsPerId[id] = nome }
         }
-        var giorni: [String] = []
-        for m in ms where !giorni.contains(m.data.t) { giorni.append(m.data.t) }
-        return Group {
-            if giorni.isEmpty {
-                Text("Nessun movimento. Con Uscita o Entrata qui in basso ne registri uno.").font(.subheadline).foregroundStyle(Color.secondarioLife).frame(maxWidth: .infinity).padding(.vertical, 40).multilineTextAlignment(.center)
+
+        var rimborsiPerRif: [String: Double] = [:]
+        var notaPerId: [String: String] = [:]
+        var delCiclo: [J] = []
+        for m in stato.movs.list where !m.del.vero {
+            let id = m.id.t
+            notaPerId[id] = m.nota.t
+            let tipo = m.tipo.t
+            if (tipo == "rimb" || tipo == "reso"), let rif = m.rif.str, !rif.isEmpty {
+                rimborsiPerRif[rif, default: 0] += m.imp.d
             }
-            ForEach(giorni, id: \.self) { g in
-                let del = ms.filter { $0.data.t == g }
-                let netto = del.reduce(0.0) { $0 + ($1.tipo.t == "in" ? $1.imp.d : $1.tipo.t == "out" && !$1.ecc.vero ? -fin("calcolo.importoEffettivo", $1).d : 0) }
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(dataUmana(g).maiuscola).font(.footnote.weight(.semibold)).foregroundStyle(Color.secondarioLife)
-                        Spacer()
-                        if netto != 0 { Text(euro(netto, segno: true)).font(.footnote).monospacedDigit().foregroundStyle(netto > 0 ? verdeEntrata : Color.secondarioLife) }
+            let d = m.data.t
+            if d >= da && d <= a {
+                delCiclo.append(m)
+            }
+        }
+        delCiclo.sort { x, y in
+            if x.data.t != y.data.t { return x.data.t > y.data.t }
+            return x.ts.d > y.ts.d
+        }
+
+        let filtrati: [J]
+        switch filtro {
+        case "altri": filtrati = delCiclo.filter { ["giro", "rimb", "reso"].contains($0.tipo.t) }
+        case "ecc": filtrati = delCiclo.filter { $0.tipo.t == "out" && $0.ecc.vero }
+        case "out": filtrati = delCiclo.filter { $0.tipo.t == "out" && !$0.ecc.vero }
+        case "tutti": filtrati = delCiclo
+        default: filtrati = delCiclo.filter { $0.tipo.t == filtro }
+        }
+
+        func eff(_ m: J) -> Double {
+            m.tipo.t == "out" ? max(0, m.imp.d - (rimborsiPerRif[m.id.t] ?? 0)) : m.imp.d
+        }
+
+        var gruppi: [GruppoGiorno] = []
+        var correnti: [J] = []
+        var giornoCorrente = ""
+        var nettoCorrente = 0.0
+        var totaleNetto = 0.0
+
+        func chiudi() {
+            guard !giornoCorrente.isEmpty else { return }
+            gruppi.append(GruppoGiorno(giorno: giornoCorrente, movs: correnti, netto: nettoCorrente))
+            correnti = []
+            nettoCorrente = 0
+        }
+
+        for m in filtrati {
+            let g = m.data.t
+            if g != giornoCorrente {
+                chiudi()
+                giornoCorrente = g
+            }
+            correnti.append(m)
+            let d = m.tipo.t == "in" ? m.imp.d : (m.tipo.t == "out" && !m.ecc.vero ? -eff(m) : 0)
+            nettoCorrente += d
+            totaleNetto += d
+        }
+        chiudi()
+
+        return Group {
+            if gruppi.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "tray")
+                        .font(.system(size: 30, weight: .medium))
+                        .foregroundStyle(accentoFinanze)
+                        .frame(width: 60, height: 60)
+                        .background(accentoFinanze.opacity(0.14), in: Circle())
+                    Text("Nessun movimento")
+                        .font(.headline)
+                    Text("Con Uscita o Entrata qui in basso ne registri uno.")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.secondarioLife)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 48)
+            } else {
+                HStack {
+                    Text(plurale(Double(filtrati.count), "movimento", "movimenti"))
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Color.secondarioLife)
+                        .contentTransition(.numericText())
+                    Spacer()
+                    if totaleNetto != 0 {
+                        Text(euro(totaleNetto, segno: true))
+                            .font(.footnote.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(totaleNetto > 0 ? verdeEntrata : Color.secondarioLife)
+                            .contentTransition(.numericText())
                     }
-                    .padding(.horizontal, 4)
-                    Carta(padding: 12) {
-                        ForEach(del, id: \.id) { RigaMovimento(m: $0) }
+                }
+                .padding(.horizontal, 4)
+
+                ForEach(gruppi) { g in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(dataUmana(g.giorno).maiuscola).font(.footnote.weight(.semibold)).foregroundStyle(Color.secondarioLife)
+                            Spacer()
+                            if g.netto != 0 { Text(euro(g.netto, segno: true)).font(.footnote).monospacedDigit().foregroundStyle(g.netto > 0 ? verdeEntrata : Color.secondarioLife) }
+                        }
+                        .padding(.horizontal, 4)
+                        Carta(padding: 12) {
+                            ForEach(Array(g.movs.enumerated()), id: \.element.id) { i, m in
+                                if i > 0 { Divider().padding(.leading, 42) }
+                                RigaMovimento(
+                                    m: m,
+                                    catNome: m.cat.str.flatMap { catsPerId[$0] },
+                                    importoEffettivo: eff(m),
+                                    origineNota: m.rif.str.flatMap { notaPerId[$0] } ?? ""
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -270,7 +270,11 @@ struct Home: View {
         let suo = perf.momento(ora) != nil
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
-                Image(systemName: suo ? "sparkles" : "clock").font(.caption.weight(.semibold))
+                Image(systemName: suo ? "sparkles" : "clock")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(suo ? Color(hex: "#BF5AF2") : Color.secondarioLife)
+                    .frame(width: 22, height: 22)
+                    .background((suo ? Color(hex: "#BF5AF2") : Color.primary).opacity(suo ? 0.16 : 0.08), in: Circle())
                 Text("Adesso").font(.footnote.weight(.semibold))
                 Spacer()
             }
@@ -293,7 +297,7 @@ struct Home: View {
                     .background(Color.primary.opacity(0.1), in: Capsule())
                     .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StilePremuto())
             } else if !p.fare.isEmpty {
                 Text(p.fare).font(.subheadline.weight(.semibold))
             }
@@ -350,6 +354,7 @@ struct Home: View {
                 }
             }
             .vetroLife()
+            .animation(.snappy(duration: 0.28), value: tutto)
         }
     }
 
@@ -383,10 +388,12 @@ struct Home: View {
             HStack(spacing: 8) {
                 ForEach(Array(restano.enumerated()), id: \.offset) { _, r in
                     Button {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        toccoForte()
                         var v = r
                         v["modulo"] = "abitudini"
-                        logica.chiama("home.fai", v)
+                        withAnimation(.snappy) {
+                            logica.chiama("home.fai", v)
+                        }
                     } label: {
                         HStack(spacing: 6) {
                             Text(r.emoji.str ?? "⭐️")
@@ -395,9 +402,10 @@ struct Home: View {
                         .padding(.horizontal, 12)
                         .frame(height: 36)
                         .background(Color.primary.opacity(0.08), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
                         .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StilePremuto())
                     .accessibilityLabel("Segna \(r.nome.t)")
                 }
             }
@@ -443,20 +451,40 @@ struct Home: View {
             tocco()
             apri()
         } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: icona).font(.caption.weight(.bold)).foregroundStyle(Color(hex: tinta))
-                    Text(nome).font(.footnote.weight(.medium)).foregroundStyle(Color.secondarioLife)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 7) {
+                    Image(systemName: icona)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Color(hex: tinta))
+                        .frame(width: 26, height: 26)
+                        .background(Color(hex: tinta).opacity(0.16), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    Text(nome).font(.footnote.weight(.semibold)).foregroundStyle(Color.secondarioLife).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.terziarioLife)
                 }
+                Spacer(minLength: 8)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(valore).font(.title2.weight(.semibold)).monospacedDigit().foregroundStyle(colore ?? Color.primary).lineLimit(1).minimumScaleFactor(0.6)
-                    Text(sotto.isEmpty ? " " : sotto).font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1)
+                    Text(valore)
+                        .font(.title2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(colore ?? Color.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .contentTransition(.numericText())
+                        .frame(height: 28, alignment: .leading)
+                    Text(sotto.isEmpty ? " " : sotto)
+                        .font(.caption)
+                        .foregroundStyle(Color.secondarioLife)
+                        .lineLimit(1)
+                        .frame(height: 15, alignment: .leading)
                 }
             }
             .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 112, maxHeight: 112, alignment: .topLeading)
             .vetroLife()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StilePremuto())
     }
 }

@@ -18,15 +18,16 @@ struct OpzioniRiga {
     var mostraQuando = false
 }
 
-/// La casella tonda: la spunta scatta, poi la riga esce.
+/// La casella tonda: la spunta scatta con anello e feedback tattile, poi la riga esce.
 struct Casella: View {
     let task: J
     var lato: CGFloat = 22
     @State private var inCorso = false
+    @State private var impulso = false
     @State private var lavoro: DispatchWorkItem?
 
     private var colore: Color {
-        if !task.completed_at.isNull || inCorso { return .accentoLife }
+        if !task.completed_at.isNull || inCorso { return .successoLife }
         switch task.priority.int ?? 4 {
         case 1: return Color(hex: "#FF453A")
         case 2: return Color(hex: "#FF9F0A")
@@ -38,32 +39,45 @@ struct Casella: View {
     var body: some View {
         let fatto = !task.completed_at.isNull || inCorso
         Button {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             if !task.completed_at.isNull {
+                tocco()
                 Azioni.completa(task)
                 return
             }
             if inCorso {
+                tocco()
                 lavoro?.cancel()
                 inCorso = false
+                impulso = false
                 return
             }
+            toccoSuccesso()
             inCorso = true
+            impulso = true
             let w = DispatchWorkItem { Azioni.completa(task) }
             lavoro = w
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: w)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: w)
         } label: {
             ZStack {
-                RoundedRectangle(cornerRadius: lato * 0.28, style: .continuous)
-                    .strokeBorder(colore, lineWidth: 1.6)
-                    .background(RoundedRectangle(cornerRadius: lato * 0.28, style: .continuous).fill(fatto ? colore : .clear))
+                Circle()
+                    .stroke(colore.opacity(impulso ? 0 : 0.45), lineWidth: 2)
+                    .frame(width: lato, height: lato)
+                    .scaleEffect(impulso ? 1.85 : 0.9)
+                    .opacity(impulso ? 0 : (inCorso ? 1 : 0))
+                    .animation(.easeOut(duration: 0.34), value: impulso)
+                RoundedRectangle(cornerRadius: lato * 0.30, style: .continuous)
+                    .strokeBorder(colore, lineWidth: fatto ? 0 : 1.7)
+                    .background(RoundedRectangle(cornerRadius: lato * 0.30, style: .continuous).fill(fatto ? colore : .clear))
                 if fatto {
-                    Image(systemName: "checkmark").font(.system(size: lato * 0.55, weight: .bold)).foregroundStyle(.white)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: lato * 0.54, weight: .bold))
+                        .foregroundStyle(.white)
+                        .transition(.scale.combined(with: .opacity))
                 }
             }
             .frame(width: lato, height: lato)
-            .scaleEffect(inCorso ? 1.12 : 1)
-            .animation(.spring(duration: 0.25), value: inCorso)
+            .scaleEffect(inCorso ? 1.14 : 1)
+            .animation(.spring(response: 0.28, dampingFraction: 0.65), value: inCorso)
             .frame(width: 34, height: 34)
             .contentShape(Rectangle())
         }
@@ -83,71 +97,129 @@ struct RigaTask: View {
         let progetto = Archivio.s.riga("projects", task.project_id.t)
         let scaduto = d != nil && d! < oggi
         let checklist = task.checklist.list
+        let fattiCheck = checklist.filter(\.done.vero).count
+        let ora = Azioni.ora(task)
+        let scadenza = task.deadline.str.flatMap { $0.isEmpty ? nil : $0 }
+        let completato = !task.completed_at.isNull
+        let hasMeta = (opzioni.mostraQuando && d != nil)
+            || (opzioni.mostraProgetto && progetto != nil && !progetto!.is_inbox.vero)
+            || ora != nil
+            || scadenza != nil
+            || !checklist.isEmpty
+            || task.rrule.vero
+            || task.notes.vero
+            || (scaduto && !opzioni.mostraQuando && !task.someday.vero)
+
         HStack(alignment: .top, spacing: 8) {
             Casella(task: task)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    if opzioni.mostraQuando, let d, !task.someday.vero {
-                        if d <= oggi {
-                            Image(systemName: task.evening.vero ? "moon.fill" : "star.fill")
-                                .font(.caption2)
-                                .foregroundStyle(task.evening.vero ? Color.indigo : Color.yellow)
-                        } else {
-                            Text(Tempo.breve(d)).font(.caption2).padding(.horizontal, 5).padding(.vertical, 2).background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 4)).foregroundStyle(Color.secondarioLife)
-                        }
-                    }
-                    if (task.priority.int ?? 4) < 4 {
-                        Image(systemName: "flag.fill").font(.caption2).foregroundStyle((task.priority.int ?? 4) == 1 ? Color(hex: "#FF453A") : (task.priority.int ?? 4) == 2 ? Color(hex: "#FF9F0A") : Color.accentoLife)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if (task.priority.int ?? 4) < 4 && !completato {
+                        Circle()
+                            .fill((task.priority.int ?? 4) == 1 ? Color(hex: "#FF453A") : (task.priority.int ?? 4) == 2 ? Color(hex: "#FF9F0A") : Color.accentoLife)
+                            .frame(width: 7, height: 7)
                     }
                     Text(task.title.t.isEmpty ? "Nuovo task" : task.title.t)
-                        .foregroundStyle(task.title.t.isEmpty ? Color.terziarioLife : !task.completed_at.isNull ? Color.secondarioLife : Color.primary)
+                        .font(.body.weight(.medium))
+                        .strikethrough(completato)
+                        .foregroundStyle(task.title.t.isEmpty ? Color.terziarioLife : completato ? Color.secondarioLife : Color.primary)
                         .lineLimit(2)
-                    if task.notes.vero { Image(systemName: "doc.text").font(.caption2).foregroundStyle(Color.terziarioLife) }
-                    if !checklist.isEmpty { Image(systemName: "checklist").font(.caption2).foregroundStyle(Color.terziarioLife) }
-                    if task.rrule.vero { Image(systemName: "repeat").font(.caption2).foregroundStyle(Color.terziarioLife) }
-                    if let o = Azioni.ora(task) {
-                        Text(o).font(.caption2).foregroundStyle(scaduto ? Color.pericoloLife : Color.terziarioLife)
-                    }
                     Spacer(minLength: 0)
-                    if let s = task.deadline.str, !s.isEmpty {
-                        HStack(spacing: 2) {
-                            Image(systemName: "flag")
-                            Text(s == oggi ? "oggi" : s < oggi ? Tempo.etichetta(s) : Tempo.breve(s))
-                        }
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(s <= oggi ? Color.rosaLife : Color.secondarioLife)
-                    }
                     coda
                 }
+
+                if hasMeta {
+                    HStack(spacing: 8) {
+                        if opzioni.mostraQuando, let d, !task.someday.vero {
+                            if d <= oggi {
+                                HStack(spacing: 3) {
+                                    Image(systemName: task.evening.vero ? "moon.fill" : "star.fill")
+                                    Text(scaduto ? Tempo.etichetta(d) : task.evening.vero ? "Stasera" : "Oggi")
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(scaduto ? Color.pericoloLife : task.evening.vero ? Color.indigo : Color.yellow)
+                            } else {
+                                Text(Tempo.breve(d))
+                                    .font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                                    .foregroundStyle(Color.secondarioLife)
+                            }
+                        } else if task.someday.vero, opzioni.mostraQuando {
+                            Text("Un giorno").font(.caption2).foregroundStyle(Color.terziarioLife)
+                        } else if scaduto, !task.someday.vero, let d {
+                            Text(Tempo.etichetta(d)).font(.caption2.weight(.semibold)).foregroundStyle(Color.pericoloLife)
+                        }
+
+                        if let ora {
+                            HStack(spacing: 3) {
+                                Image(systemName: "clock")
+                                Text(ora).monospacedDigit()
+                            }
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(scaduto ? Color.pericoloLife : Color.secondarioLife)
+                        }
+
+                        if let scadenza {
+                            HStack(spacing: 2) {
+                                Image(systemName: "flag.fill")
+                                Text(scadenza == oggi ? "oggi" : scadenza < oggi ? Tempo.etichetta(scadenza) : Tempo.breve(scadenza))
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(scadenza <= oggi ? Color.rosaLife : Color.secondarioLife)
+                        }
+
+                        if !checklist.isEmpty {
+                            HStack(spacing: 4) {
+                                Image(systemName: "checklist")
+                                Text("\(fattiCheck)/\(checklist.count)").monospacedDigit()
+                                Barra(valore: Double(fattiCheck) / Double(checklist.count), colore: fattiCheck == checklist.count ? .successoLife : .accentoLife, altezza: 3)
+                                    .frame(width: 24)
+                            }
+                            .font(.caption2)
+                            .foregroundStyle(fattiCheck == checklist.count ? Color.successoLife : Color.secondarioLife)
+                        }
+
+                        if task.rrule.vero { Image(systemName: "repeat").font(.caption2).foregroundStyle(Color.terziarioLife) }
+                        if task.notes.vero { Image(systemName: "doc.text").font(.caption2).foregroundStyle(Color.terziarioLife) }
+
+                        if opzioni.mostraProgetto, let progetto, !progetto.is_inbox.vero {
+                            HStack(spacing: 4) {
+                                Circle().fill(Color.life(progetto.color.str)).frame(width: 6, height: 6)
+                                Text(progetto.name.t).lineLimit(1)
+                            }
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(Color.secondarioLife)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+
                 if !task.tags.list.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 4) {
                             ForEach(task.tags.list, id: \.self) { t in
-                                Text(t.t).font(.caption2).padding(.horizontal, 6).padding(.vertical, 2).overlay(Capsule().stroke(Color.lineaLife)).foregroundStyle(Color.secondarioLife)
+                                Text(t.t)
+                                    .font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Color.primary.opacity(0.06), in: Capsule())
+                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
+                                    .foregroundStyle(Color.secondarioLife)
                             }
                         }
                     }
                 }
-                if opzioni.mostraProgetto, let progetto, !progetto.is_inbox.vero {
-                    Text(progetto.name.t).font(.caption2).foregroundStyle(Color.secondarioLife).lineLimit(1)
-                }
-                if scaduto, !opzioni.mostraQuando, !task.someday.vero, let d {
-                    Text(Tempo.etichetta(d)).font(.caption2).foregroundStyle(Color.pericoloLife)
-                }
-                if task.someday.vero, opzioni.mostraQuando {
-                    Text("Un giorno").font(.caption2).foregroundStyle(Color.terziarioLife)
-                }
-                if !checklist.isEmpty {
-                    Text("\(checklist.filter(\.done.vero).count)/\(checklist.count)").font(.caption2).foregroundStyle(Color.terziarioLife)
-                }
             }
-            .padding(.top, 7)
-            .padding(.bottom, 5)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
         }
     }
 }
 
-/// La lista: righe scorrevoli con i gesti di iOS. Scorri a destra per completare, a sinistra per il resto.
+/// La lista: righe scorrevoli in card raggruppate con gesti rapidi di iOS a 120Hz.
 struct ListaTask: View {
     let gruppi: [GruppoTask]
     var opzioni = OpzioniRiga()
@@ -155,24 +227,39 @@ struct ListaTask: View {
     var iconaVuoto = "tray"
     var contestoNuovo: [String: J]? = nil
     var testata: AnyView? = nil
+    var coda: AnyView? = nil
     @State private var aperto: TaskAperto?
     @State private var scegliQuando: TaskAperto?
     @State private var scegliProgetto: TaskAperto?
     @State private var nuovo = false
+    @State private var contestoRapido: [String: J]?
 
     var body: some View {
         let tuttiVuoti = gruppi.allSatisfy { $0.tasks.isEmpty && $0.eventi.isEmpty }
         List {
             if let testata {
-                testata.listRowBackground(Color.clear).listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 4, trailing: 16))
+                testata
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
             }
             if tuttiVuoti, let vuoto {
                 VStack(spacing: 12) {
-                    Image(systemName: iconaVuoto).font(.system(size: 40)).foregroundStyle(Color.terziarioLife)
-                    Text(vuoto).font(.subheadline).foregroundStyle(Color.secondarioLife)
+                    Image(systemName: iconaVuoto)
+                        .font(.system(size: 32, weight: .medium))
+                        .foregroundStyle(Color.successoLife)
+                        .frame(width: 68, height: 68)
+                        .background(Color.successoLife.opacity(0.14), in: Circle())
+                    Text(vuoto)
+                        .font(.headline)
+                        .foregroundStyle(Color.primary)
+                    Text("Usa il tasto + in basso per aggiungere un task al volo.")
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondarioLife)
+                        .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 60)
+                .padding(.vertical, 52)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -180,24 +267,35 @@ struct ListaTask: View {
                 if !g.tasks.isEmpty || !g.eventi.isEmpty || g.titolo != nil || g.grande != nil {
                     Section {
                         ForEach(g.eventi, id: \.self) { e in
-                            RigaEventoLista(evento: e).listRowBackground(Color.clear)
+                            RigaEventoLista(evento: e)
+                                .listRowBackground(Color.cartaLife.opacity(0.84))
                         }
                         ForEach(g.tasks, id: \.id) { t in
-                            riga(t).listRowBackground(Color.clear)
+                            riga(t)
+                                .listRowBackground(Color.cartaLife.opacity(0.84))
                         }
                     } header: {
                         testataGruppo(g)
                     }
                 }
             }
+            if let coda {
+                coda
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 16, trailing: 16))
+            }
         }
-        .listStyle(.plain)
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(.compact)
         .scrollContentBackground(.hidden)
         .background { SfondoLife(colore: .successoLife) }
+        .refreshable { await Archivio.s.sincronizza() }
         .overlay(alignment: .bottomTrailing) {
-            if contestoNuovo != nil {
+            if let ctxBase = contestoNuovo {
                 Button {
                     tocco()
+                    contestoRapido = ctxBase
                     nuovo = true
                 } label: {
                     Image(systemName: "plus")
@@ -205,6 +303,28 @@ struct ListaTask: View {
                         .foregroundStyle(.white)
                         .frame(width: 56, height: 56)
                         .glassEffect(.regular.tint(Color.accentoLife).interactive(), in: .circle)
+                }
+                .buttonStyle(StilePremuto())
+                .contextMenu {
+                    Button {
+                        let (due, _) = Azioni.scadenza(Tempo.oggi(), nil)
+                        contestoRapido = ["due_at": due, "due_has_time": false, "someday": false, "evening": false]
+                        nuovo = true
+                    } label: { Label("Per oggi", systemImage: "star.fill") }
+                    Button {
+                        let (due, _) = Azioni.scadenza(Tempo.oggi(), nil)
+                        contestoRapido = ["due_at": due, "due_has_time": false, "someday": false, "evening": true]
+                        nuovo = true
+                    } label: { Label("Questa sera", systemImage: "moon.fill") }
+                    Button {
+                        let (due, _) = Azioni.scadenza(Tempo.piuGiorni(Tempo.oggi(), 1), nil)
+                        contestoRapido = ["due_at": due, "due_has_time": false, "someday": false, "evening": false]
+                        nuovo = true
+                    } label: { Label("Domani", systemImage: "sunrise.fill") }
+                    Button {
+                        contestoRapido = [:]
+                        nuovo = true
+                    } label: { Label("In entrata", systemImage: "tray.fill") }
                 }
                 .accessibilityLabel("Nuovo task")
                 .padding(.trailing, 18)
@@ -214,7 +334,7 @@ struct ListaTask: View {
         .sheet(item: $aperto) { a in SchedaTask(idTask: a.task.id.t) }
         .sheet(item: $scegliQuando) { a in SceltaQuando(task: a.task) }
         .sheet(item: $scegliProgetto) { a in SceltaProgetto(task: a.task) }
-        .sheet(isPresented: $nuovo) { NuovoTask(contesto: contestoNuovo ?? [:]) }
+        .sheet(isPresented: $nuovo) { NuovoTask(contesto: contestoRapido ?? contestoNuovo ?? [:]) }
     }
 
     @ViewBuilder
@@ -244,15 +364,43 @@ struct ListaTask: View {
     }
 
     private func riga(_ t: J) -> some View {
-        RigaTask(task: t, opzioni: opzioni)
+        let fatto = !t.completed_at.isNull
+        let sera = t.evening.vero
+        return RigaTask(task: t, opzioni: opzioni)
             .contentShape(Rectangle())
             .onTapGesture { aperto = TaskAperto(task: t) }
-            .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 16))
+            .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 14))
+            .listRowSeparatorTint(Color.white.opacity(0.08))
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                Button { Azioni.completa(t) } label: { Label("Fatto", systemImage: "checkmark") }.tint(.accentoLife)
+                Button {
+                    if fatto { tocco() } else { toccoSuccesso() }
+                    Azioni.completa(t)
+                } label: {
+                    Label(fatto ? "Riapri" : "Fatto", systemImage: fatto ? "arrow.uturn.backward" : "checkmark.circle.fill")
+                }
+                .tint(fatto ? .accentoLife : .successoLife)
+                if !fatto {
+                    Button {
+                        toccoSelezione()
+                        Azioni.quando(t, sera ? .oggi : .sera)
+                    } label: {
+                        Label(sera ? "Oggi" : "Sera", systemImage: sera ? "star.fill" : "moon.fill")
+                    }
+                    .tint(sera ? .yellow : .indigo)
+                }
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                Button(role: .destructive) { Azioni.elimina(t) } label: { Label("Elimina", systemImage: "trash") }
+                Button(role: .destructive) {
+                    toccoForte()
+                    Azioni.elimina(t)
+                } label: { Label("Elimina", systemImage: "trash") }
+                if !fatto {
+                    Button {
+                        toccoForte()
+                        Azioni.quando(t, .data(Tempo.piuGiorni(Tempo.oggi(), 1), nil))
+                    } label: { Label("Domani", systemImage: "sunrise.fill") }
+                    .tint(.indigo)
+                }
                 Button { scegliQuando = TaskAperto(task: t) } label: { Label("Quando", systemImage: "calendar") }.tint(.orange)
             }
             .contextMenu {
@@ -829,6 +977,22 @@ struct SchedaTask: View {
                             Spacer()
                             Text(etichettaQuando).foregroundStyle(Color.secondarioLife)
                         }
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            let oggi = Tempo.oggi()
+                            let g = Azioni.giorno(task)
+                            Pillola(testo: "Oggi", attiva: g == oggi && !task.evening.vero && !task.someday.vero, colore: .accentoLife) {
+                                Azioni.quando(task, .oggi)
+                            }
+                            Pillola(testo: "Stasera", attiva: g == oggi && task.evening.vero && !task.someday.vero, colore: .indigo) {
+                                Azioni.quando(task, .sera)
+                            }
+                            Pillola(testo: "Domani", attiva: g == Tempo.piuGiorni(oggi, 1) && !task.someday.vero, colore: .orange) {
+                                Azioni.quando(task, .data(Tempo.piuGiorni(oggi, 1), nil))
+                            }
+                        }
+                        .padding(.vertical, 2)
                     }
                     Button { sceltaScadenza = true } label: {
                         HStack {

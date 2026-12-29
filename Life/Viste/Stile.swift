@@ -69,41 +69,88 @@ struct Modulo: Identifiable, Hashable {
     static func di(_ id: String) -> Modulo? { ([todo, calendario] + elenco + [vassoio]).first { $0.id == id } }
 }
 
-/// Il fondo di ogni pagina, come in Perf: grafite con un velo del colore della pagina e uno blu, solo in alto.
+/// Il fondo di ogni pagina: grafite con due sfumature radiali GPU-leggere (zero blur live a 120Hz).
 struct SfondoLife: View {
     var colore: Color = .accentoLife
     @Environment(\.colorScheme) private var schema
 
     var body: some View {
         let scuro = schema == .dark
-        GeometryReader { g in
-            ZStack {
-                Color.sfondoLife
-                velo(colore.opacity(scuro ? 0.11 : 0.09), g.size, x: -0.30, y: -0.42)
-                velo(Color(hex: "#3A4C78").opacity(scuro ? 0.24 : 0.10), g.size, x: 0.34, y: -0.24)
-            }
-            .frame(width: g.size.width, height: g.size.height)
+        ZStack {
+            Color.sfondoLife
+            RadialGradient(
+                colors: [colore.opacity(scuro ? 0.18 : 0.11), .clear],
+                center: UnitPoint(x: 0.18, y: 0.06),
+                startRadius: 0,
+                endRadius: 340
+            )
+            RadialGradient(
+                colors: [Color(hex: "#3A4C78").opacity(scuro ? 0.28 : 0.11), .clear],
+                center: UnitPoint(x: 0.86, y: 0.24),
+                startRadius: 0,
+                endRadius: 360
+            )
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
     }
+}
 
-    private func velo(_ colore: Color, _ s: CGSize, x: CGFloat, y: CGFloat) -> some View {
-        Circle().fill(colore).frame(width: s.width, height: s.width).blur(radius: 100).offset(x: s.width * x, y: s.height * y)
+private struct SuperficieVetro: ViewModifier {
+    let raggio: CGFloat
+    @Environment(\.colorScheme) private var schema
+
+    func body(content: Content) -> some View {
+        let scuro = schema == .dark
+        let forma = RoundedRectangle(cornerRadius: raggio, style: .continuous)
+        return content
+            .background {
+                forma.fill(Color.cartaLife.opacity(scuro ? 0.80 : 0.94))
+                    .overlay(
+                        LinearGradient(
+                            colors: [Color.white.opacity(scuro ? 0.06 : 0.35), .clear],
+                            startPoint: .top,
+                            endPoint: .center
+                        )
+                        .clipShape(forma)
+                    )
+            }
+            .overlay(
+                forma.strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(scuro ? 0.14 : 0.65),
+                            Color.white.opacity(scuro ? 0.03 : 0.10),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.75
+                )
+            )
+            .contentShape(forma)
     }
 }
 
 extension View {
-    /// Il vetro fumé delle schede, lo stesso di Perf.
+    /// Superficie in stile vetro fumé ottimizzata per 120Hz (zero shader backdrop live nello scroll).
     func vetroLife(_ raggio: CGFloat = 24) -> some View {
-        let forma = RoundedRectangle(cornerRadius: raggio, style: .continuous)
-        // Il vetro da solo non prende il tocco negli spazi vuoti.
-        return glassEffect(.regular.tint(Color.cartaLife.opacity(0.55)), in: forma).contentShape(forma)
+        modifier(SuperficieVetro(raggio: raggio))
     }
 
     /// Liste e moduli sullo stesso fondo delle altre pagine.
     func fondoLife() -> some View {
         scrollContentBackground(.hidden).background { SfondoLife() }
+    }
+}
+
+/// Pressione tattile morbida e reattiva per card e pulsanti.
+struct StilePremuto: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.90 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
     }
 }
 
@@ -194,6 +241,7 @@ struct Barra: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(colore.opacity(0.16))
                 Capsule().fill(colore).frame(width: g.size.width * CGFloat(min(1, max(0, valore.isNaN ? 0 : valore))))
+                    .animation(.spring(response: 0.45, dampingFraction: 0.82), value: valore)
             }
         }
         .frame(height: altezza)
@@ -207,15 +255,16 @@ struct Pillola: View {
     var colore: Color = .accentoLife
     var azione: () -> Void = {}
     var body: some View {
-        Button(action: { tocco(); azione() }) {
+        Button(action: { toccoSelezione(); azione() }) {
             Text(testo)
                 .font(.footnote.weight(attiva ? .semibold : .regular))
                 .padding(.horizontal, 12)
                 .frame(height: 32)
                 .foregroundStyle(attiva ? Color.white : Color.primary)
                 .background(attiva ? colore : Color(uiColor: .tertiarySystemFill), in: Capsule())
+                .animation(.snappy(duration: 0.2), value: attiva)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StilePremuto())
     }
 }
 
@@ -250,14 +299,29 @@ struct PulsantePieno: View {
             .foregroundStyle(.white)
             .background(colore, in: Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StilePremuto())
     }
 }
 
 private let generatoreTocco = UIImpactFeedbackGenerator(style: .light)
+private let generatoreToccoForte = UIImpactFeedbackGenerator(style: .medium)
+private let generatoreSelezione = UISelectionFeedbackGenerator()
+private let generatoreNotifica = UINotificationFeedbackGenerator()
 
 func tocco() {
     generatoreTocco.impactOccurred()
+}
+
+func toccoForte() {
+    generatoreToccoForte.impactOccurred()
+}
+
+func toccoSelezione() {
+    generatoreSelezione.selectionChanged()
+}
+
+func toccoSuccesso() {
+    generatoreNotifica.notificationOccurred(.success)
 }
 
 /// Foglio con «Annulla» e «Fatto» in alto, usato da tutti i moduli.
@@ -295,6 +359,7 @@ struct Foglio<Contenuto: View>: View {
 
 /// Il contenitore ordinato delle schermate dei moduli (LazyVStack per fluidità a 120Hz).
 struct Pagina<Contenuto: View>: View {
+    var colore: Color = .accentoLife
     @ViewBuilder var contenuto: () -> Contenuto
     var body: some View {
         ScrollView {
@@ -303,7 +368,7 @@ struct Pagina<Contenuto: View>: View {
                 .padding(.top, 8)
                 .padding(.bottom, 40)
         }
-        .background { SfondoLife() }
+        .background { SfondoLife(colore: colore) }
         .scrollDismissesKeyboard(.interactively)
     }
 }

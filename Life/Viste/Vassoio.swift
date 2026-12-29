@@ -22,21 +22,27 @@ struct VistaVassoio: View {
     @State private var aprendo: String?
 
     var body: some View {
-        Pagina {
+        Pagina(colore: bluVassoio) {
             Carta {
                 Text("Manda al PC").font(.subheadline.weight(.semibold))
                 Text("Arriva nel vassoio del notch di Life, sul PC.").font(.footnote).foregroundStyle(Color.secondarioLife)
                 HStack(spacing: 8) {
                     PhotosPicker(selection: $foto, maxSelectionCount: 20, matching: .any(of: [.images, .videos])) {
-                        Label("Foto", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
+                        Label("Foto", systemImage: "photo.on.rectangle")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 38)
                     }
                     .buttonStyle(.bordered)
                     Button { scegliFile = true } label: {
-                        Label("File", systemImage: "doc").frame(maxWidth: .infinity)
+                        Label("File", systemImage: "doc")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 38)
                     }
                     .buttonStyle(.bordered)
                     Button { Task { await inviaTesto() } } label: {
-                        Label("Appunti", systemImage: "doc.on.clipboard").frame(maxWidth: .infinity)
+                        Label("Appunti", systemImage: "doc.on.clipboard")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 38)
                     }
                     .buttonStyle(.bordered)
                 }
@@ -59,7 +65,10 @@ struct VistaVassoio: View {
                         Text(carico ? "Niente per ora. Sul PC: clic destro su un file → Invia a iPhone." : "Carico…")
                             .font(.footnote).foregroundStyle(Color.secondarioLife).padding(10)
                     }
-                    ForEach(dalPc, id: \.id) { r in rigaPc(r) }
+                    ForEach(Array(dalPc.enumerated()), id: \.element.id) { i, r in
+                        if i > 0 { Divider().padding(.leading, 56) }
+                        rigaPc(r)
+                    }
                 }
             }
             let inviati = righe.filter { $0.da.t == "iphone" }

@@ -4,7 +4,27 @@ import SwiftUI
 // Le regole sono quelle di ATLAS, nel bundle JS.
 
 func abi(_ f: String, _ a: J...) -> J { Logica.s.chiama("abitudini.\(f)", argomenti: a) }
-func tinta(_ t: J) -> Color { Color(hex: Logica.s.chiama("tinta", t).str ?? "#0A84FF") }
+private let mappaTinte: [String: String] = [
+    "blue": "#0A84FF", "blu": "#0A84FF",
+    "green": "#30B0C7", "verde": "#30B0C7",
+    "red": "#FF2D55", "rosso": "#FF2D55",
+    "orange": "#FF9500", "arancio": "#FF9500",
+    "purple": "#BF5AF2", "viola": "#BF5AF2",
+    "pink": "#FF2D55", "rosa": "#FF2D55",
+    "yellow": "#FFD60A", "giallo": "#FFD60A",
+    "mint": "#30B0C7", "menta": "#30B0C7",
+    "indigo": "#5E5CE6", "indaco": "#5E5CE6",
+    "ciano": "#5AC8FA", "cyan": "#5AC8FA",
+    "teal": "#30B0C7", "lime": "#30B0C7",
+    "brown": "#A2845E",
+]
+
+func tinta(_ t: J) -> Color {
+    let nome = t.str ?? ""
+    if let hex = mappaTinte[nome] { return Color(hex: hex) }
+    if nome.hasPrefix("#") { return Color(hex: nome) }
+    return Color(hex: "#5E5CE6")
+}
 private let accentoAbi = Color(hex: "#5E5CE6")
 
 /// La spunta tonda, anche parziale.
@@ -41,16 +61,16 @@ struct VistaAbitudini: View {
 
     @ObservedObject private var logica = Logica.s
     let scheda: String
-    @State private var giorno = Logica.s.chiama("ui.oggiISO").t
+    @State private var giorno = Tempo.oggi()
     @State private var dettaglio: AbitudineAperta?
     @State private var modifica: AbitudineDaModificare?
     @State private var apriSpente = false
 
     var body: some View {
         let _ = logica.versione
-        let oggi = logica.chiama("ui.oggiISO").t
+        let oggi = Tempo.oggi()
         let tutte = abi("dati.abitudiniVive").list
-        return Pagina {
+        return Pagina(colore: accentoAbi) {
             if scheda == "progressi" {
                 progressi(tutte, oggi)
             } else if scheda == "altro" {
@@ -68,6 +88,7 @@ struct VistaAbitudini: View {
                 lista(tutte)
             }
         }
+        .refreshable { Logica.s.sincronizza() }
         .navigationTitle(scheda == "progressi" ? "Progressi" : scheda == "altro" ? "Altro" : "Abitudini")
         .toolbar {
             Button { modifica = AbitudineDaModificare(idAbitudine: nil) } label: { Image(systemName: "plus") }
@@ -93,8 +114,8 @@ struct VistaAbitudini: View {
                 let futuro = d > oggi
                 let frazione = x.frazione.d
                 Button {
-                    tocco()
-                    giorno = d
+                    toccoSelezione()
+                    withAnimation(.snappy(duration: 0.22)) { giorno = d }
                 } label: {
                     VStack(spacing: 3) {
                         Text(lettera).font(.caption2.weight(.medium)).foregroundStyle(Color.secondarioLife)
@@ -107,9 +128,23 @@ struct VistaAbitudini: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StilePremuto())
             }
         }
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 30)
+                .onEnded { g in
+                    guard abs(g.translation.width) > abs(g.translation.height) else { return }
+                    if g.translation.width > 40 {
+                        toccoSelezione()
+                        withAnimation(.snappy(duration: 0.25)) { giorno = Tempo.piuGiorni(giorno, -7) }
+                    } else if g.translation.width < -40 {
+                        toccoSelezione()
+                        withAnimation(.snappy(duration: 0.25)) { giorno = Tempo.piuGiorni(giorno, 7) }
+                    }
+                }
+        )
     }
 
     private func eroe(_ oggi: String) -> some View {
@@ -138,7 +173,8 @@ struct VistaAbitudini: View {
             HStack(spacing: 14) {
                 Anello(valore: frazione, misura: 62, spessore: 9, colore: pieno ? .successoLife : accentoAbi)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("\(fatte)").font(.largeTitle.weight(.semibold)).monospacedDigit() + Text(" di \(voci.count)").font(.body).foregroundColor(Color.secondarioLife)
+                    (Text("\(fatte)").font(.largeTitle.weight(.semibold)).monospacedDigit() + Text(" di \(voci.count)").font(.body).foregroundColor(Color.secondarioLife))
+                        .contentTransition(.numericText())
                     Text(testo).font(.footnote).foregroundStyle(ritardo != nil ? arancioneAvviso : Color.secondarioLife).lineLimit(1)
                 }
             }
@@ -206,12 +242,12 @@ struct VistaAbitudini: View {
                 .buttonStyle(.plain)
                 Button {
                     guard parti.isEmpty else { return }
-                    UIImpactFeedbackGenerator(style: fatta ? .light : .medium).impactOccurred()
+                    if fatta { tocco() } else { toccoSuccesso() }
                     abi("dati.alterna", id, .str(giorno))
                 } label: {
                     Spunta(fatta: fatta, parziale: mie > 0 ? Double(quante) / Double(mie) : 0, colore: colore)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StilePremuto())
             }
             .padding(14)
             if !gruppi.isEmpty {
