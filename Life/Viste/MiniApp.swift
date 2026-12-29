@@ -248,9 +248,9 @@ struct MiniApp: View {
         }
     }
 
-    /// Calendario: vista unica a tutto schermo (il cambio Divisa / Giorno / 3 giorni / Settimana sta nella barra in alto).
+    /// Calendario: vista unica a tutto schermo (il cambio Mese / Giorno / 3 giorni / Settimana sta nella barra in alto).
     private var calendario: some View {
-        let modoAttivo = preferenze.modoCalendario == "month" ? "agenda" : preferenze.modoCalendario
+        let modoAttivo = preferenze.modoCalendario == "agenda" ? "month" : preferenze.modoCalendario
         return Schermata(chiudi: { esci() }) {
             VistaCalendario(modo: modoAttivo)
         }
@@ -274,7 +274,7 @@ struct BarraGestiFinanze: View {
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(StilePremuto())
+        .buttonStyle(.plain)
     }
 
     var body: some View {

@@ -235,56 +235,57 @@ struct ListaTask: View {
 
     var body: some View {
         let tuttiVuoti = gruppi.allSatisfy { $0.tasks.isEmpty && $0.eventi.isEmpty }
-        List {
-            if let testata {
-                testata
+        return ZStack(alignment: .bottomTrailing) {
+            List {
+                if let testata {
+                    testata
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+                }
+                if tuttiVuoti, let vuoto {
+                    VStack(spacing: 10) {
+                        Image(systemName: iconaVuoto)
+                            .font(.system(size: 32, weight: .light))
+                            .foregroundStyle(Color.terziarioLife)
+                        Text(vuoto)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color.secondarioLife)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 56)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
-            }
-            if tuttiVuoti, let vuoto {
-                VStack(spacing: 10) {
-                    Image(systemName: iconaVuoto)
-                        .font(.system(size: 32, weight: .light))
-                        .foregroundStyle(Color.terziarioLife)
-                    Text(vuoto)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Color.secondarioLife)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 56)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
-            ForEach(gruppi) { g in
-                if !g.tasks.isEmpty || !g.eventi.isEmpty || g.titolo != nil || g.grande != nil {
-                    Section {
-                        ForEach(g.eventi, id: \.self) { e in
-                            RigaEventoLista(evento: e)
-                                .listRowBackground(Color.cartaLife.opacity(0.84))
+                ForEach(gruppi) { g in
+                    if !g.tasks.isEmpty || !g.eventi.isEmpty || g.titolo != nil || g.grande != nil {
+                        Section {
+                            ForEach(g.eventi, id: \.self) { e in
+                                RigaEventoLista(evento: e)
+                                    .listRowBackground(Color.cartaLife.opacity(0.84))
+                            }
+                            ForEach(g.tasks, id: \.id) { t in
+                                riga(t)
+                                    .listRowBackground(Color.cartaLife.opacity(0.84))
+                            }
+                        } header: {
+                            testataGruppo(g)
                         }
-                        ForEach(g.tasks, id: \.id) { t in
-                            riga(t)
-                                .listRowBackground(Color.cartaLife.opacity(0.84))
-                        }
-                    } header: {
-                        testataGruppo(g)
                     }
                 }
+                if let coda {
+                    coda
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 16, trailing: 16))
+                }
             }
-            if let coda {
-                coda
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 16, trailing: 16))
-            }
-        }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(.compact)
-        .scrollContentBackground(.hidden)
-        .background { SfondoLife(colore: .successoLife) }
-        .refreshable { await Archivio.s.sincronizza() }
-        .overlay(alignment: .bottomTrailing) {
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
+            .scrollContentBackground(.hidden)
+            .background { SfondoLife(colore: .successoLife) }
+            .refreshable { await Archivio.s.sincronizza() }
+
             if contestoNuovo != nil {
                 Button {
                     tocco()
@@ -294,9 +295,10 @@ struct ListaTask: View {
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(width: 56, height: 56)
+                        .contentShape(Circle())
                         .glassEffect(.regular.tint(Color.accentoLife).interactive(), in: .circle)
                 }
-                .buttonStyle(StilePremuto())
+                .buttonStyle(.plain)
                 .accessibilityLabel("Nuovo task")
                 .padding(.trailing, 18)
                 .padding(.bottom, 16)
