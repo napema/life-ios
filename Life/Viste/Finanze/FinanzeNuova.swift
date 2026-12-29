@@ -135,10 +135,12 @@ private struct BottoneX: View {
 }
 
 /// La spesa cumulata del ciclo contro il piano (tratteggio) e il ciclo scorso (grigio), con la stima a puntini.
+/// In modalità piena supporta scrubbing col dito stile Apple Stocks con feedback aptico.
 struct LineaCiclo: View {
     let q: J
     let da: String
     var mini = false
+    @State private var giornoToccato: Int?
 
     var body: some View {
         let cum = q.cum.list.map { $0.d / 100 }
@@ -149,37 +151,108 @@ struct LineaCiclo: View {
         let oggi = cum.count
         let piano = StrokeStyle(lineWidth: 1.2, dash: [5, 5])
         let ticks = ([1] + [8, 15, 22, 29].filter { $0 < giorni - 3 } + [giorni])
-        return Chart {
-            if budget > 0 {
-                LineMark(x: .value("Giorno", 1), y: .value("€", 0.0), series: .value("s", "piano")).foregroundStyle(Color.secondary).lineStyle(piano)
-                LineMark(x: .value("Giorno", giorni), y: .value("€", budget), series: .value("s", "piano")).foregroundStyle(Color.secondary).lineStyle(piano)
+        let attivo = (!mini) ? giornoToccato : nil
+
+        return VStack(alignment: .leading, spacing: 6) {
+            if let gSel = attivo {
+                let iso = Tempo.piuGiorni(da, gSel - 1)
+                let pianoG = budget > 0 ? budget * Double(gSel) / Double(giorni) : 0
+                let valoreG: Double? = (gSel >= 1 && gSel <= cum.count) ? cum[gSel - 1] : (gSel > oggi && oggi > 0 && giorni > oggi ? cum[oggi - 1] + (stima - cum[oggi - 1]) * Double(gSel - oggi) / Double(giorni - oggi) : nil)
+                HStack(spacing: 6) {
+                    Text(gm(iso))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                    if let v = valoreG {
+                        Text("· \(gSel > oggi ? "stima" : "spesi") \(euro(v * 100, tondo: true))")
+                            .font(.caption.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(accentoFinanze)
+                            .contentTransition(.numericText())
+                    }
+                    if pianoG > 0 {
+                        Text("(piano \(euro(pianoG * 100, tondo: true)))")
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(Color.secondarioLife)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(accentoFinanze.opacity(0.12), in: Capsule())
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
-            ForEach(Array(prima.prefix(giorni).enumerated()), id: \.offset) { i, v in
-                LineMark(x: .value("Giorno", i + 1), y: .value("€", v), series: .value("s", "scorso")).foregroundStyle(grigioScuro).lineStyle(StrokeStyle(lineWidth: 2))
-            }
-            ForEach(Array(cum.enumerated()), id: \.offset) { i, v in
-                AreaMark(x: .value("Giorno", i + 1), y: .value("€", v)).foregroundStyle(accentoFinanze.opacity(0.14))
-                LineMark(x: .value("Giorno", i + 1), y: .value("€", v), series: .value("s", "speso")).foregroundStyle(accentoFinanze).lineStyle(StrokeStyle(lineWidth: 2.5))
-            }
-            if oggi > 0, oggi < giorni {
-                LineMark(x: .value("Giorno", oggi), y: .value("€", cum[oggi - 1]), series: .value("s", "stima")).foregroundStyle(accentoFinanze).lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, dash: [1, 5]))
-                LineMark(x: .value("Giorno", giorni), y: .value("€", stima), series: .value("s", "stima")).foregroundStyle(accentoFinanze).lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, dash: [1, 5]))
-            }
-            if oggi > 0 {
-                PointMark(x: .value("Giorno", oggi), y: .value("€", cum[oggi - 1])).foregroundStyle(accentoFinanze).symbolSize(mini ? 50 : 60)
-            }
-        }
-        .chartXScale(domain: 1...giorni)
-        .chartLegend(.hidden)
-        .chartXAxis {
-            AxisMarks(values: mini ? [Int]() : ticks) { v in
-                AxisValueLabel {
-                    if let d = v.as(Int.self) { Text(etichettaGiorno(d, primo: d == 1 || d == giorni)).font(.caption2) }
+
+            Chart {
+                if budget > 0 {
+                    LineMark(x: .value("Giorno", 1), y: .value("€", 0.0), series: .value("s", "piano")).foregroundStyle(Color.secondary).lineStyle(piano)
+                    LineMark(x: .value("Giorno", giorni), y: .value("€", budget), series: .value("s", "piano")).foregroundStyle(Color.secondary).lineStyle(piano)
+                }
+                ForEach(Array(prima.prefix(giorni).enumerated()), id: \.offset) { i, v in
+                    LineMark(x: .value("Giorno", i + 1), y: .value("€", v), series: .value("s", "scorso")).foregroundStyle(grigioScuro).lineStyle(StrokeStyle(lineWidth: 2))
+                }
+                ForEach(Array(cum.enumerated()), id: \.offset) { i, v in
+                    AreaMark(x: .value("Giorno", i + 1), y: .value("€", v)).foregroundStyle(accentoFinanze.opacity(0.14))
+                    LineMark(x: .value("Giorno", i + 1), y: .value("€", v), series: .value("s", "speso")).foregroundStyle(accentoFinanze).lineStyle(StrokeStyle(lineWidth: 2.5))
+                }
+                if oggi > 0, oggi < giorni {
+                    LineMark(x: .value("Giorno", oggi), y: .value("€", cum[oggi - 1]), series: .value("s", "stima")).foregroundStyle(accentoFinanze).lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, dash: [1, 5]))
+                    LineMark(x: .value("Giorno", giorni), y: .value("€", stima), series: .value("s", "stima")).foregroundStyle(accentoFinanze).lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, dash: [1, 5]))
+                }
+                if oggi > 0 {
+                    PointMark(x: .value("Giorno", oggi), y: .value("€", cum[oggi - 1])).foregroundStyle(accentoFinanze).symbolSize(mini ? 50 : 60)
+                }
+                if let gSel = attivo {
+                    RuleMark(x: .value("Selezione", gSel))
+                        .foregroundStyle(Color.primary.opacity(0.35))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    if gSel >= 1, gSel <= cum.count {
+                        PointMark(x: .value("Selezione", gSel), y: .value("€", cum[gSel - 1]))
+                            .foregroundStyle(accentoFinanze)
+                            .symbolSize(95)
+                    }
                 }
             }
+            .chartXScale(domain: 1...giorni)
+            .chartLegend(.hidden)
+            .chartXAxis {
+                AxisMarks(values: mini ? [Int]() : ticks) { v in
+                    AxisValueLabel {
+                        if let d = v.as(Int.self) { Text(etichettaGiorno(d, primo: d == 1 || d == giorni)).font(.caption2) }
+                    }
+                }
+            }
+            .chartYAxis(mini ? .hidden : .automatic)
+            .chartOverlay { proxy in
+                if !mini {
+                    GeometryReader { geo in
+                        Rectangle()
+                            .fill(.clear)
+                            .contentShape(Rectangle())
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { value in
+                                        guard let plot = proxy.plotFrame else { return }
+                                        let frame = geo[plot]
+                                        let x = value.location.x - frame.origin.x
+                                        guard x >= 0, x <= frame.width,
+                                              let d = proxy.value(atX: x, as: Int.self) else { return }
+                                        let clamped = min(giorni, max(1, d))
+                                        if giornoToccato != clamped {
+                                            toccoSelezione()
+                                            giornoToccato = clamped
+                                        }
+                                    }
+                                    .onEnded { _ in
+                                        withAnimation(.easeOut(duration: 0.2)) { giornoToccato = nil }
+                                    }
+                            )
+                    }
+                }
+            }
+            .frame(height: mini ? 90 : 200)
         }
-        .chartYAxis(mini ? .hidden : .automatic)
-        .frame(height: mini ? 90 : 200)
+        .animation(.snappy(duration: 0.18), value: attivo)
     }
 
     private func etichettaGiorno(_ d: Int, primo: Bool) -> String {
@@ -209,22 +282,32 @@ struct LegendaCiclo: View {
     }
 }
 
-/// Colonne su una scala sola; le evidenziate in arancio col valore sopra, la stima più chiara.
+/// Colonne su una scala sola; toccabili e scorrevoli col dito con feedback aptico.
 struct Colonne: View {
     let valori: [Double]
     let etichette: [String]
     var evidenzia: [Int] = []
     var retta: Double? = nil
     var stima: Int = -1
+    @State private var indiceToccato: Int?
+
     var body: some View {
         Chart {
             ForEach(valori.indices, id: \.self) { i in
-                let ev = evidenzia.contains(i) || i == stima
+                let toccato = indiceToccato == i
+                let ev = toccato || evidenzia.contains(i) || i == stima
+                let dimmed = indiceToccato != nil && !toccato
                 BarMark(x: .value("x", "\(i)·\(etichette.indices.contains(i) ? etichette[i] : "")"), y: .value("€", valori[i] / 100), width: .ratio(0.56))
-                    .foregroundStyle(i == stima ? accentoFinanze.opacity(0.4) : ev ? accentoFinanze : grigioScuro)
+                    .foregroundStyle(toccato ? accentoFinanze : i == stima ? accentoFinanze.opacity(0.4) : ev ? accentoFinanze : grigioScuro)
+                    .opacity(dimmed ? 0.45 : 1)
                     .cornerRadius(4)
                     .annotation(position: .top, spacing: 3) {
-                        if ev { Text(euro(valori[i], tondo: true)).font(.caption2.weight(.semibold)).monospacedDigit() }
+                        if toccato || (indiceToccato == nil && ev) {
+                            Text(euro(valori[i], tondo: true))
+                                .font(.caption2.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(toccato ? accentoFinanze : Color.primary)
+                        }
                     }
             }
             if let retta, retta > 0 {
@@ -239,6 +322,30 @@ struct Colonne: View {
             }
         }
         .chartYAxis(.hidden)
+        .chartOverlay { proxy in
+            GeometryReader { geo in
+                Rectangle()
+                    .fill(.clear)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                guard !valori.isEmpty, let plot = proxy.plotFrame else { return }
+                                let frame = geo[plot]
+                                let x = value.location.x - frame.origin.x
+                                guard x >= 0, x <= frame.width else { return }
+                                let idx = min(valori.count - 1, max(0, Int((x / max(1, frame.width)) * CGFloat(valori.count))))
+                                if indiceToccato != idx {
+                                    toccoSelezione()
+                                    indiceToccato = idx
+                                }
+                            }
+                            .onEnded { _ in
+                                withAnimation(.easeOut(duration: 0.2)) { indiceToccato = nil }
+                            }
+                    )
+            }
+        }
         .frame(height: 150)
     }
 }

@@ -113,7 +113,7 @@ struct Home: View {
             LazyVStack(alignment: .leading, spacing: 22) {
                 avvisoStato
                 adesso(voci: voci, tasks: tasks, oraMin: oraMin)
-                elenco(voci, tasks: tasks, abitudini: abitudini)
+                elenco(voci, tasks: tasks, abitudini: abitudini, oraMin: oraMin)
                 Sezione("Come sei messo") { riquadri(carte: carte, oggi: oggi, sorgenti: sorgenti) }
             }
             .padding(.horizontal, 16)
@@ -320,10 +320,11 @@ struct Home: View {
 
     // MARK: - 2. Da fare
 
-    private func elenco(_ voci: [Voce], tasks: [J], abitudini: [J]) -> some View {
+    private func elenco(_ voci: [Voce], tasks: [J], abitudini: [J], oraMin: Int) -> some View {
         let righe = voci + tasks.filter { Azioni.ora($0) == nil }.map { voceTask($0, quando: 24 * 60, etichetta: "") }
         let viste = tutto ? righe : Array(righe.prefix(5))
         let restano = abitudini.filter { !$0.fatta.vero && !$0.saltata.vero }
+        let prossimaId = voci.first { ($0.quando >= 0 && $0.quando <= oraMin && ($0.fine ?? 0) > oraMin) || ($0.quando > oraMin && $0.quando - oraMin <= 90) }?.id
         return Sezione("Da fare", coda: { Text(righe.isEmpty ? "" : "\(righe.count)").monospacedDigit() }) {
             VStack(spacing: 0) {
                 if righe.isEmpty {
@@ -334,7 +335,7 @@ struct Home: View {
                 }
                 ForEach(Array(viste.enumerated()), id: \.element.id) { i, v in
                     if i > 0 { Divider().padding(.leading, 62) }
-                    riga(v)
+                    riga(v, oraMin: oraMin, evidenziaCountdown: v.id == prossimaId)
                 }
                 if righe.count > 5 {
                     Divider().padding(.leading, 62)
@@ -358,8 +359,10 @@ struct Home: View {
         }
     }
 
-    private func riga(_ v: Voce) -> some View {
-        HStack(spacing: 12) {
+    private func riga(_ v: Voce, oraMin: Int, evidenziaCountdown: Bool) -> some View {
+        let inCorso = evidenziaCountdown && v.quando >= 0 && v.quando <= oraMin && (v.fine ?? 0) > oraMin
+        let fraMin = (evidenziaCountdown && !inCorso && v.quando > oraMin) ? (v.quando - oraMin) : nil
+        return HStack(spacing: 12) {
             if let t = v.task {
                 Casella(task: t, lato: 22).frame(width: 34)
             } else {
@@ -370,6 +373,22 @@ struct Home: View {
                 if !v.sotto.isEmpty { Text(v.sotto).font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1) }
             }
             Spacer(minLength: 8)
+            if inCorso {
+                Text("Ora")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(Color.pericoloLife)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.pericoloLife.opacity(0.14), in: Capsule())
+            } else if let fraMin {
+                Text("Tra \(fraMin)m")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color(hex: "#FF9500"))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color(hex: "#FF9500").opacity(0.14), in: Capsule())
+            }
             Text(v.etichetta).font(.footnote.weight(.medium)).monospacedDigit().foregroundStyle(Color.secondarioLife)
         }
         .padding(.horizontal, 14)

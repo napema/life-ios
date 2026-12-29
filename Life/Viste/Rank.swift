@@ -82,6 +82,8 @@ struct VistaRank: View {
     @State private var mostraNuova = false
     @State private var filtroBinario = "tutti"
     @State private var ordineVoti = "recenti"
+    @State private var apriSimulatore = false
+    @State private var votoSimulato = 28
 
     private var titoloNav: String {
         switch scheda {
@@ -128,6 +130,9 @@ struct VistaRank: View {
     @ViewBuilder
     private func quadro(_ q: J) -> some View {
         riepilogoMedia(q)
+        if let media = q.mediaTutti.num, let n = q.totaleVoti.int, n > 0 {
+            simulatoreVoto(media: media, totale: n)
+        }
         if !q.daRegistrare.list.isEmpty {
             Sezione("Da registrare", coda: { Text("\(q.daRegistrare.list.count) senza voto").foregroundStyle(gialloRank) }) {
                 Carta(padding: 6) {
@@ -153,6 +158,101 @@ struct VistaRank: View {
                 }
             }
         }
+    }
+
+    private func simulatoreVoto(media: Double, totale: Int) -> some View {
+        let peso = min(30.0, Double(votoSimulato))
+        let nuovaMedia = (media * Double(totale) + peso) / Double(totale + 1)
+        let delta = nuovaMedia - media
+        let colDelta: Color = delta >= 0.005 ? verdeRank : delta <= -0.005 ? rossoRank : .secondarioLife
+        return VStack(alignment: .leading, spacing: 12) {
+            Button {
+                toccoSelezione()
+                withAnimation(.snappy(duration: 0.25)) { apriSimulatore.toggle() }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(gialloRank)
+                        .frame(width: 28, height: 28)
+                        .background(gialloRank.opacity(0.16), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    Text("Simula prossimo voto")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                    Spacer()
+                    Text("con \(testoVoto(votoSimulato)) → \(virgola(nuovaMedia, 2))")
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.secondarioLife)
+                        .contentTransition(.numericText())
+                    Image(systemName: apriSimulatore ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(Color.terziarioLife)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(StilePremuto())
+
+            if apriSimulatore {
+                VStack(spacing: 12) {
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Se prendo")
+                                .font(.caption)
+                                .foregroundStyle(Color.secondarioLife)
+                            Text(testoVoto(votoSimulato))
+                                .font(.system(size: 36, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(coloreVoto(peso))
+                                .contentTransition(.numericText())
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text("Nuova media")
+                                .font(.caption)
+                                .foregroundStyle(Color.secondarioLife)
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text(virgola(nuovaMedia, 2))
+                                    .font(.system(size: 28, weight: .semibold))
+                                    .monospacedDigit()
+                                    .contentTransition(.numericText())
+                                Text(segno(delta, 2))
+                                    .font(.caption.weight(.bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(colDelta)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(colDelta.opacity(0.14), in: Capsule())
+                            }
+                        }
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(votoSimulato) },
+                            set: { nuovo in
+                                let intero = Int(nuovo.rounded())
+                                if intero != votoSimulato {
+                                    toccoSelezione()
+                                    votoSimulato = intero
+                                }
+                            }
+                        ),
+                        in: 18...31,
+                        step: 1
+                    )
+                    .tint(coloreVoto(peso))
+                    if votoSimulato == 31 {
+                        Text("30L calcolata come 30 nella media.")
+                            .font(.caption2)
+                            .foregroundStyle(Color.terziarioLife)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(14)
+        .vetroLife(18)
     }
 
     @ViewBuilder

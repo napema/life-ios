@@ -248,21 +248,11 @@ struct MiniApp: View {
         }
     }
 
-    /// Calendario: la barra sceglie come guardare il tempo.
+    /// Calendario: vista unica a tutto schermo (il cambio Divisa / Giorno / 3 giorni / Settimana sta nella barra in alto).
     private var calendario: some View {
-        TabView(selection: $preferenze.modoCalendario) {
-            Tab("Giorno", systemImage: "calendar.day.timeline.left", value: "day") {
-                Schermata(chiudi: { esci() }) { VistaCalendario(modo: "day") }
-            }
-            Tab("3 giorni", systemImage: "rectangle.split.3x1", value: "three") {
-                Schermata(chiudi: { esci() }) { VistaCalendario(modo: "three") }
-            }
-            Tab("Settimana", systemImage: "calendar.badge.clock", value: "week") {
-                Schermata(chiudi: { esci() }) { VistaCalendario(modo: "week") }
-            }
-            Tab("Mese", systemImage: "calendar", value: "month") {
-                Schermata(chiudi: { esci() }) { VistaCalendario(modo: "month") }
-            }
+        let modoAttivo = preferenze.modoCalendario == "month" ? "agenda" : preferenze.modoCalendario
+        return Schermata(chiudi: { esci() }) {
+            VistaCalendario(modo: modoAttivo)
         }
     }
 }

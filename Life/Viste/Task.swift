@@ -232,7 +232,6 @@ struct ListaTask: View {
     @State private var scegliQuando: TaskAperto?
     @State private var scegliProgetto: TaskAperto?
     @State private var nuovo = false
-    @State private var contestoRapido: [String: J]?
 
     var body: some View {
         let tuttiVuoti = gruppi.allSatisfy { $0.tasks.isEmpty && $0.eventi.isEmpty }
@@ -244,22 +243,16 @@ struct ListaTask: View {
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
             }
             if tuttiVuoti, let vuoto {
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     Image(systemName: iconaVuoto)
-                        .font(.system(size: 32, weight: .medium))
-                        .foregroundStyle(Color.successoLife)
-                        .frame(width: 68, height: 68)
-                        .background(Color.successoLife.opacity(0.14), in: Circle())
+                        .font(.system(size: 32, weight: .light))
+                        .foregroundStyle(Color.terziarioLife)
                     Text(vuoto)
-                        .font(.headline)
-                        .foregroundStyle(Color.primary)
-                    Text("Usa il tasto + in basso per aggiungere un task al volo.")
-                        .font(.footnote)
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(Color.secondarioLife)
-                        .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 52)
+                .padding(.vertical, 56)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
@@ -292,10 +285,9 @@ struct ListaTask: View {
         .background { SfondoLife(colore: .successoLife) }
         .refreshable { await Archivio.s.sincronizza() }
         .overlay(alignment: .bottomTrailing) {
-            if let ctxBase = contestoNuovo {
+            if contestoNuovo != nil {
                 Button {
                     tocco()
-                    contestoRapido = ctxBase
                     nuovo = true
                 } label: {
                     Image(systemName: "plus")
@@ -305,27 +297,6 @@ struct ListaTask: View {
                         .glassEffect(.regular.tint(Color.accentoLife).interactive(), in: .circle)
                 }
                 .buttonStyle(StilePremuto())
-                .contextMenu {
-                    Button {
-                        let (due, _) = Azioni.scadenza(Tempo.oggi(), nil)
-                        contestoRapido = ["due_at": due, "due_has_time": false, "someday": false, "evening": false]
-                        nuovo = true
-                    } label: { Label("Per oggi", systemImage: "star.fill") }
-                    Button {
-                        let (due, _) = Azioni.scadenza(Tempo.oggi(), nil)
-                        contestoRapido = ["due_at": due, "due_has_time": false, "someday": false, "evening": true]
-                        nuovo = true
-                    } label: { Label("Questa sera", systemImage: "moon.fill") }
-                    Button {
-                        let (due, _) = Azioni.scadenza(Tempo.piuGiorni(Tempo.oggi(), 1), nil)
-                        contestoRapido = ["due_at": due, "due_has_time": false, "someday": false, "evening": false]
-                        nuovo = true
-                    } label: { Label("Domani", systemImage: "sunrise.fill") }
-                    Button {
-                        contestoRapido = [:]
-                        nuovo = true
-                    } label: { Label("In entrata", systemImage: "tray.fill") }
-                }
                 .accessibilityLabel("Nuovo task")
                 .padding(.trailing, 18)
                 .padding(.bottom, 16)
@@ -334,7 +305,7 @@ struct ListaTask: View {
         .sheet(item: $aperto) { a in SchedaTask(idTask: a.task.id.t) }
         .sheet(item: $scegliQuando) { a in SceltaQuando(task: a.task) }
         .sheet(item: $scegliProgetto) { a in SceltaProgetto(task: a.task) }
-        .sheet(isPresented: $nuovo) { NuovoTask(contesto: contestoRapido ?? contestoNuovo ?? [:]) }
+        .sheet(isPresented: $nuovo) { NuovoTask(contesto: contestoNuovo ?? [:]) }
     }
 
     @ViewBuilder
@@ -491,7 +462,9 @@ struct NuovoTask: View {
     @State private var minutiPrima: Set<Int> = []
     @State private var alle: [Date] = []
     @State private var calendario: Calendario?
-    @State private var altezza: CGFloat = 190
+    @State private var altezza: CGFloat = 210
+    @State private var aggiunti = 0
+    @State private var ultimoTitolo: String?
     @FocusState private var fuoco: Campo?
     @Environment(\.dismiss) private var chiudi
 
@@ -505,17 +478,54 @@ struct NuovoTask: View {
 
     var body: some View {
         let p = capito
+        let tokenRiconosciuti = anteprimaParser(p)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    if aggiunti > 0 {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(Color.successoLife)
+                            Text(aggiunti == 1 ? "Aggiunto" : "\(aggiunti) aggiunti")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.successoLife)
+                                .contentTransition(.numericText())
+                            if let ultimoTitolo {
+                                Text("· \(ultimoTitolo)")
+                                    .font(.caption)
+                                    .foregroundStyle(Color.secondarioLife)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.successoLife.opacity(0.14), in: Capsule())
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    } else {
+                        Text("Inserimento rapido")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.terziarioLife)
+                    }
+                    Spacer(minLength: 8)
+                    Button("Fine") {
+                        tocco()
+                        chiudi()
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentoLife)
+                }
+                .animation(.snappy(duration: 0.25), value: aggiunti)
+
                 HStack(alignment: .top, spacing: 10) {
-                    TextField("Cosa devi fare?", text: $testo, axis: .vertical)
+                    TextField("Cosa devi fare? (es. Latte domani 9)", text: $testo, axis: .vertical)
                         .font(.title3.weight(.medium))
                         .lineLimit(1...4)
                         .focused($fuoco, equals: .titolo)
-                        .submitLabel(.send)
+                        .submitLabel(.return)
                         .padding(.top, 5)
                         .onChange(of: testo) { _, v in
-                            // Invio aggiunge il task, non va a capo
+                            // Invio aggiunge il task e resta aperto per il successivo
                             guard v.contains("\n") else { return }
                             testo = v.replacingOccurrences(of: "\n", with: "")
                             salva()
@@ -528,6 +538,27 @@ struct NuovoTask: View {
                     .disabled(vuoto)
                     .accessibilityLabel("Aggiungi")
                 }
+
+                if !tokenRiconosciuti.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(tokenRiconosciuti, id: \.testo) { badge in
+                                HStack(spacing: 4) {
+                                    Image(systemName: badge.icona)
+                                        .font(.caption2.weight(.bold))
+                                    Text(badge.testo)
+                                        .font(.caption2.weight(.semibold))
+                                }
+                                .foregroundStyle(badge.colore)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(badge.colore.opacity(0.14), in: Capsule())
+                            }
+                        }
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
                 if conNote {
                     TextField("Note", text: $note, axis: .vertical)
                         .font(.subheadline)
@@ -559,15 +590,16 @@ struct NuovoTask: View {
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.top, 24)
-            .padding(.bottom, 12)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { altezza = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
         .buttonStyle(.plain)
-        .presentationDetents([.height(min(altezza, 560))])
+        .presentationDetents([.height(min(max(altezza, 190), 560))])
         .presentationDragIndicator(.visible)
         .animation(.snappy(duration: 0.2), value: altezza)
+        .animation(.snappy(duration: 0.2), value: tokenRiconosciuti.count)
         .onAppear { fuoco = .titolo }
         .sheet(item: $calendario, onDismiss: { fuoco = .titolo }) { c in
             switch c {
@@ -852,13 +884,61 @@ struct NuovoTask: View {
 
         let conOra = dettoQuando(p)?.ora != nil
         let scelti = conOra ? minutiPrima : []
+        let titoloPulito = testo.trimmingCharacters(in: .whitespacesAndNewlines)
         let t = Azioni.creaTask(testo: testo, contesto: contesto, scelte: scelte, promemoriaAuto: scelti.isEmpty)
         if let t {
             for m in scelti.sorted() { Azioni.aggiungiPromemoria(t, minutiPrima: m) }
             for d in alle { Azioni.aggiungiPromemoria(t, alle: d) }
             if !scelti.isEmpty || !alle.isEmpty { Notifiche.s.chiediPermesso() }
+            toccoSuccesso()
+            withAnimation(.snappy(duration: 0.22)) {
+                aggiunti += 1
+                ultimoTitolo = t.title.str ?? titoloPulito
+            }
         }
-        chiudi()
+        // Reset per il task successivo mantenendo lista e quando scelti (liste lunghe ultra-veloci!)
+        testo = ""
+        note = ""
+        conNote = false
+        voci = []
+        scadenza = nil
+        priorita = nil
+        etichette = []
+        regola = nil
+        minutiPrima = []
+        alle = []
+        fuoco = .titolo
+        DispatchQueue.main.async { fuoco = .titolo }
+    }
+
+    private struct BadgeParser {
+        let icona: String
+        let testo: String
+        let colore: Color
+    }
+
+    private func anteprimaParser(_ p: J) -> [BadgeParser] {
+        guard !p.isNull else { return [] }
+        var out: [BadgeParser] = []
+        if let g = p.date.str {
+            let ora = p.time.str.map { " \($0)" } ?? ""
+            out.append(BadgeParser(icona: "calendar", testo: Tempo.etichetta(g).maiuscola + ora, colore: .accentoLife))
+        } else if let o = p.time.str {
+            out.append(BadgeParser(icona: "clock", testo: o, colore: .accentoLife))
+        }
+        if let pr = p.priority.int, pr < 4 {
+            let nome = pr == 1 ? "Alta" : pr == 2 ? "Media" : "Bassa"
+            let col: Color = pr == 1 ? Color(hex: "#FF453A") : pr == 2 ? Color(hex: "#FF9F0A") : .accentoLife
+            out.append(BadgeParser(icona: "flag.fill", testo: nome, colore: col))
+        }
+        if p.projectFound.vero, let proj = p.project.str, !proj.isEmpty {
+            out.append(BadgeParser(icona: "folder", testo: proj, colore: .successoLife))
+        }
+        if let r = p.rrule.str, !r.isEmpty {
+            let desc = Logica.s.chiama("ricorrenze.describeRrule", .str(r)).t
+            if !desc.isEmpty { out.append(BadgeParser(icona: "repeat", testo: desc.maiuscola, colore: .indigo)) }
+        }
+        return out
     }
 }
 

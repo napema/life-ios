@@ -172,13 +172,30 @@ struct VistaAbitudini: View {
         return Blocco(eti: eOggi ? "Oggi" : dataUmana(giorno).maiuscola, etiDx: migliore > 1 ? "serie migliore \(plurale(migliore, "giorno", "giorni"))" : nil) {
             HStack(spacing: 14) {
                 Anello(valore: frazione, misura: 62, spessore: 9, colore: pieno ? .successoLife : accentoAbi)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     (Text("\(fatte)").font(.largeTitle.weight(.semibold)).monospacedDigit() + Text(" di \(voci.count)").font(.body).foregroundColor(Color.secondarioLife))
                         .contentTransition(.numericText())
-                    Text(testo).font(.footnote).foregroundStyle(ritardo != nil ? arancioneAvviso : Color.secondarioLife).lineLimit(1)
+                    if pieno {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark.seal.fill")
+                            Text("Giornata chiusa")
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.successoLife)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.successoLife.opacity(0.14), in: Capsule())
+                    } else {
+                        Text(testo).font(.footnote).foregroundStyle(ritardo != nil ? arancioneAvviso : Color.secondarioLife).lineLimit(1)
+                    }
                 }
             }
         }
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(pieno ? Color.successoLife.opacity(0.45) : .clear, lineWidth: 1)
+        )
+        .animation(.snappy(duration: 0.3), value: pieno)
     }
 
     // MARK: La lista
@@ -190,13 +207,14 @@ struct VistaAbitudini: View {
 
     @ViewBuilder
     private func lista(_ tutte: [J]) -> some View {
+        let settimanaGiorni = abi("calcolo.giorniSettimana", .str(giorno)).list.map(\.t)
         let previste = tutte.filter { abi("calcolo.eAttesa", $0, .str(giorno)).vero }.sorted { a, b in
             let x = primaOra(a)
             let y = primaOra(b)
             return x == y ? a.order.d < b.order.d : x < y
         }
         let spente = tutte.filter { !abi("calcolo.eAttesa", $0, .str(giorno)).vero }
-        ForEach(previste, id: \.id) { riga($0, spenta: false) }
+        ForEach(previste, id: \.id) { riga($0, spenta: false, giorniSettimana: settimanaGiorni) }
         if !spente.isEmpty {
             Button { withAnimation { apriSpente.toggle() } } label: {
                 HStack {
@@ -208,11 +226,11 @@ struct VistaAbitudini: View {
                 .foregroundStyle(Color.secondarioLife)
             }
             .buttonStyle(.plain)
-            if apriSpente { ForEach(spente, id: \.id) { riga($0, spenta: true) } }
+            if apriSpente { ForEach(spente, id: \.id) { riga($0, spenta: true, giorniSettimana: settimanaGiorni) } }
         }
     }
 
-    private func riga(_ h: J, spenta: Bool) -> some View {
+    private func riga(_ h: J, spenta: Bool, giorniSettimana: [String]) -> some View {
         let id = h.id
         let parti = abi("dati.partiDi", h).list
         let gruppi = parti.isEmpty ? [] : abi("dati.gruppiParti", h).list
@@ -231,9 +249,21 @@ struct VistaAbitudini: View {
                 Button { dettaglio = AbitudineAperta(id: id.t) } label: {
                     HStack(spacing: 12) {
                         Text(h.emoji.str ?? "⭐️").font(.title2).frame(width: 44, height: 44).background(colore.opacity(0.2), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        VStack(alignment: .leading, spacing: 1) {
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(h.name.t).font(.body.weight(.semibold)).foregroundStyle(fatta ? Color.secondarioLife : Color.primary).lineLimit(1)
                             if !dettagli.isEmpty { Text(dettagli).font(.footnote).foregroundStyle(Color.secondarioLife).lineLimit(1) }
+                            if !giorniSettimana.isEmpty {
+                                HStack(spacing: 3) {
+                                    ForEach(giorniSettimana, id: \.self) { gd in
+                                        let attesa = abi("calcolo.eAttesa", h, .str(gd)).vero
+                                        let fattaG = abi("calcolo.fattaIl", h, .str(gd)).vero
+                                        Capsule()
+                                            .fill(fattaG ? colore : attesa ? Color.primary.opacity(0.14) : Color.primary.opacity(0.05))
+                                            .frame(width: 14, height: 4)
+                                    }
+                                }
+                                .padding(.top, 1)
+                            }
                         }
                         Spacer(minLength: 0)
                     }

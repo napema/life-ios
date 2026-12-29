@@ -15,6 +15,7 @@ struct VistaImpostazioni: View {
     @State private var urlCalendario = ""
     @State private var coloreCalendario = "#34C759"
     @State private var esitoCalendario: String?
+    @State private var esitoNotificaTest: String?
     @State private var iconaPer: J?
 
     var body: some View {
@@ -26,6 +27,21 @@ struct VistaImpostazioni: View {
                     Spacer()
                     Text(statoNotifiche).foregroundStyle(notifiche.permesso == .authorized ? Color.successoLife : Color.secondarioLife)
                 }
+                HStack {
+                    Text("In coda")
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("\(notifiche.programmate)").monospacedDigit().foregroundStyle(Color.secondarioLife)
+                        if let p = notifiche.prossima {
+                            Text("Prossima: \(Tempo.etichetta(Tempo.dataRoma(p))) \(Tempo.oraRoma(p))")
+                                .font(.caption2)
+                                .foregroundStyle(Color.terziarioLife)
+                        }
+                    }
+                }
+                if let err = notifiche.ultimoErrore {
+                    Text(err).font(.caption).foregroundStyle(Color.pericoloLife)
+                }
                 if notifiche.permesso == .notDetermined {
                     Button("Attiva le notifiche") { notifiche.chiediPermesso() }
                 } else if notifiche.permesso == .denied {
@@ -33,11 +49,37 @@ struct VistaImpostazioni: View {
                         if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
                     }
                 }
+                Button {
+                    tocco()
+                    Task {
+                        let esito = await Notifiche.s.inviaTest()
+                        await MainActor.run {
+                            esitoNotificaTest = esito
+                            avviso(esito, errore: esito.lowercased().contains("errore") || esito.lowercased().contains("negato"))
+                        }
+                    }
+                } label: {
+                    Label("Invia notifica di test (fra 5 sec)", systemImage: "bell.and.waves.left.and.right")
+                }
+                Button {
+                    tocco()
+                    Notifiche.s.riprogramma()
+                    avviso("Promemoria riprogrammati")
+                } label: {
+                    Label("Riprogramma promemoria", systemImage: "arrow.clockwise")
+                }
+                if let esitoNotificaTest {
+                    Text(esitoNotificaTest).font(.caption).foregroundStyle(Color.secondarioLife)
+                }
                 Toggle("Promemoria all'ora della scadenza per i nuovi task con orario", isOn: $preferenze.promemoriaAutomatico)
             } header: {
                 Text("Promemoria e notifiche")
             } footer: {
                 Text("Life avvisa per task, impegni, Rank e file dal PC. Allenamento, sonno e pasti li segue Perf. Un promemoria creato dal PC arriva qui quando apri Life o quando iOS le concede di aggiornarsi.")
+            }
+            .onAppear {
+                Notifiche.s.aggiornaPermesso()
+                Notifiche.s.aggiornaStatoCoda()
             }
 
             Section {

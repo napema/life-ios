@@ -657,6 +657,7 @@ final class Preferenze: ObservableObject {
         aspetto = d.string(forKey: "aspetto") ?? "system"
         promemoriaAutomatico = d.object(forKey: "promemoriaAutomatico") as? Bool ?? true
         promemoriaInCalendario = d.object(forKey: "promemoriaInCalendario") as? Bool ?? true
-        modoCalendario = d.string(forKey: "modoCalendario") ?? "day"
+        let salvato = d.string(forKey: "modoCalendario") ?? "agenda"
+        modoCalendario = salvato == "month" ? "agenda" : salvato
     }
 }

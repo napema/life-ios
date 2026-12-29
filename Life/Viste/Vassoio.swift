@@ -20,6 +20,7 @@ struct VistaVassoio: View {
     /// Il file aperto in anteprima (Quick Look: testo, PDF, Word, Excel, immagini, video…)
     @State private var anteprima: URL?
     @State private var aprendo: String?
+    @State private var appenaInviato = false
 
     var body: some View {
         Pagina(colore: bluVassoio) {
@@ -40,11 +41,13 @@ struct VistaVassoio: View {
                     }
                     .buttonStyle(.bordered)
                     Button { Task { await inviaTesto() } } label: {
-                        Label("Appunti", systemImage: "doc.on.clipboard")
+                        Label(appenaInviato ? "Inviato" : "Appunti", systemImage: appenaInviato ? "checkmark" : "doc.on.clipboard")
                             .font(.subheadline.weight(.medium))
+                            .contentTransition(.symbolEffect(.replace))
                             .frame(maxWidth: .infinity, minHeight: 38)
                     }
                     .buttonStyle(.bordered)
+                    .tint(appenaInviato ? Color.successoLife : bluVassoio)
                 }
                 .tint(bluVassoio)
                 if let lavoro {
@@ -271,7 +274,11 @@ struct VistaVassoio: View {
         do {
             let riga: J = ["nome": "Testo", "testo": .str(testo), "da": "iphone"]
             _ = try await Rete.s.chiedi("\(base)/rest/v1/vassoio", metodo: "POST", corpo: J.arr([riga]).codificato)
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            toccoSuccesso()
+            withAnimation(.snappy(duration: 0.25)) { appenaInviato = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                withAnimation(.easeOut(duration: 0.25)) { appenaInviato = false }
+            }
             await carica()
         } catch {
             errore = error.localizedDescription

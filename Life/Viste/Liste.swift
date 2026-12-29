@@ -50,67 +50,45 @@ struct VistaOggi: View {
         ctxSera["evening"] = true
         let fattiLista = tasks.filter { !$0.completed_at.isNull && $0.deleted_at.isNull && Tempo.dataRoma($0.completed_at.str) == oggi }.sorted { $0.completed_at.t > $1.completed_at.t }
         let fatti = fattiLista.count
-        let totaleGiorno = tutti.count + fatti
-        let frazione = totaleGiorno == 0 ? 0 : Double(fatti) / Double(totaleGiorno)
-        let chiuso = tutti.isEmpty && fatti > 0
         let (_, m, d) = Tempo.parti(oggi)
         let dataTitolo = "\(Tempo.settimanaLunga[Tempo.giornoSettimana(oggi)].maiuscola) \(d) \(Tempo.mesiBrevi[m - 1])"
-        var sotto = tutti.isEmpty ? (fatti > 0 ? "Tutto completato per oggi" : "Niente da fare") : "\(tutti.count) da fare"
-        if fatti > 0 { sotto += " · \(fatti) fatti" }
+        var sotto = dataTitolo
+        if !tutti.isEmpty {
+            sotto += " · \(tutti.count) da fare"
+        } else if fatti > 0 {
+            sotto += " · \(fatti) completati"
+        }
         var gruppi: [GruppoTask] = []
         if !ritardo.isEmpty { gruppi.append(GruppoTask(id: "late", titolo: "In ritardo  \(ritardo.count)", coloreTitolo: .pericoloLife, tasks: ritardo, contesto: ctx)) }
         if !conOra.isEmpty { gruppi.append(GruppoTask(id: "timed", titolo: "Con un orario  \(conOra.count)", tasks: conOra, contesto: ctx)) }
         gruppi.append(GruppoTask(id: "today", titolo: ritardo.isEmpty && conOra.isEmpty ? nil : "Da fare oggi  \(senzaOra.count)", tasks: senzaOra, contesto: ctx))
         if !sera.isEmpty { gruppi.append(GruppoTask(id: "evening", titolo: "Questa sera  \(sera.count)", tasks: sera, contesto: ctxSera)) }
 
+        let haNotifiche = notifiche.permesso == .notDetermined
+        let haTag = tutti.contains { !$0.tags.list.isEmpty }
+        let testataView: AnyView? = (haNotifiche || haTag) ? AnyView(VStack(alignment: .leading, spacing: 10) {
+            if haNotifiche {
+                Button {
+                    notifiche.chiediPermesso()
+                } label: {
+                    Label("Attiva le notifiche dei promemoria", systemImage: "bell.badge")
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(Color.accentoLife.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(StilePremuto())
+            }
+            FiltroTag(tasks: tutti, tag: $tag)
+        }) : nil
+
         return ListaTask(
             gruppi: gruppi,
             opzioni: OpzioniRiga(mostraProgetto: true),
-            vuoto: chiuso ? "Tutto completato!" : "Niente in programma per oggi",
-            iconaVuoto: chiuso ? "checkmark.seal.fill" : "star",
+            vuoto: fatti > 0 ? "Tutto completato" : "Niente per oggi",
+            iconaVuoto: fatti > 0 ? "checkmark.circle" : "star",
             contestoNuovo: ctx,
-            testata: AnyView(VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 14) {
-                    ZStack {
-                        Anello(valore: frazione, misura: 48, spessore: 5.5, colore: chiuso ? .successoLife : .accentoLife)
-                        if chiuso {
-                            Image(systemName: "checkmark.seal.fill")
-                                .font(.system(size: 18, weight: .bold))
-                                .foregroundStyle(Color.successoLife)
-                        } else {
-                            Text("\(fatti)/\(max(totaleGiorno, 0))")
-                                .font(.caption2.weight(.bold))
-                                .monospacedDigit()
-                                .contentTransition(.numericText())
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(dataTitolo)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                        Text(sotto)
-                            .font(.footnote)
-                            .foregroundStyle(chisoColore(chiuso))
-                            .contentTransition(.numericText())
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(14)
-                .vetroLife(20)
-                if notifiche.permesso == .notDetermined {
-                    Button {
-                        notifiche.chiediPermesso()
-                    } label: {
-                        Label("Attiva le notifiche dei promemoria", systemImage: "bell.badge")
-                            .font(.subheadline.weight(.medium))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .background(Color.accentoLife.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(StilePremuto())
-                }
-                FiltroTag(tasks: tutti, tag: $tag)
-            }),
+            testata: testataView,
             coda: fattiLista.isEmpty ? nil : AnyView(
                 VStack(alignment: .leading, spacing: 8) {
                     Button {
@@ -157,9 +135,8 @@ struct VistaOggi: View {
             )
         )
         .navigationTitle("Oggi")
+        .navigationSubtitle(sotto)
     }
-
-    private func chisoColore(_ chiuso: Bool) -> Color { chiuso ? .successoLife : .secondarioLife }
 }
 
 // MARK: Programmate

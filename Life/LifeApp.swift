@@ -55,6 +55,7 @@ struct LifeApp: App {
                 Archivio.s.avvia()
                 Archivio.s.aggiornaWidgetPresto()
                 Notifiche.s.aggiornaPermesso()
+                Notifiche.s.riprogrammaPresto(0.4)
                 Task { await Notifiche.s.controllaVassoio() }
                 Task { await AggiornaLogica.controlla() }
                 Task { await collegaWidget() }
@@ -89,7 +90,10 @@ struct LifeApp: App {
         if demo != nil { Dimostrazione.carica() }
         Logica.s.avvia()
         Archivio.s.avvia()
-        Notifiche.s.riprogramma()
+        Notifiche.s.riprogrammaPresto(0.6)
+        if demo == nil, Notifiche.s.permesso == .notDetermined {
+            Notifiche.s.chiediPermesso()
+        }
     }
 }
 
