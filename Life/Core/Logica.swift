@@ -671,7 +671,7 @@ final class Logica: ObservableObject {
         let uuid: @convention(block) () -> String = { UUID().uuidString.lowercased() }
         let token: @convention(block) () -> Any = { Rete.s.tokenCorrente ?? NSNull() }
         let utente: @convention(block) () -> Any = {
-            guard let s = Rete.s.sessione else { return NSNull() }
+            guard let s = Rete.s.sessioneCorrente else { return NSNull() }
             return (["id": .str(s.userId), "email": J.opz(s.email)] as J).testoJSON
         }
         let configurazione: @convention(block) (String) -> String = { $0 == "url" ? Config.supabaseUrl : Config.supabaseKey }
@@ -724,11 +724,15 @@ final class Logica: ObservableObject {
                 do {
                     // Il token può essere appena scaduto: lo si rinnova prima di partire
                     // Solo verso Supabase: agli altri servizi il nostro token non va mai mandato
-                    if u.host == URL(string: Config.supabaseUrl)?.host, Rete.s.connesso, let t = try? await Rete.s.token() { q.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
+                    if u.host == URL(string: Config.supabaseUrl)?.host, Rete.s.connesso {
+                        let t = try await Rete.s.token()
+                        q.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
+                    }
                     let (d, r) = try await URLSession.shared.data(for: q)
                     fatto.call(withArguments: [(r as? HTTPURLResponse)?.statusCode ?? 0, String(decoding: d, as: UTF8.self), NSNull()])
                 } catch {
-                    fatto.call(withArguments: [0, "", error.localizedDescription])
+                    let codice = (error as? ErroreRete)?.accessoPerso == true ? 401 : 0
+                    fatto.call(withArguments: [codice, "", error.localizedDescription])
                 }
             }
         }

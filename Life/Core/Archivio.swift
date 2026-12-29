@@ -335,17 +335,28 @@ final class Archivio: ObservableObject {
         inEsecuzione = true
         stato = .inCorso
         var modificato = false
+        var erroreSync: Error?
         do {
             let inviato = try await push()
-            let ricevuto = try await pull()
-            modificato = inviato || ricevuto
-            stato = .fermo
-            ultimaSync = Date()
-            if modificato { Notifiche.s.riprogramma() }
+            if inviato { modificato = true }
         } catch {
+            erroreSync = error
+        }
+        do {
+            // Anche se push fallisce (es. una riga in coda rifiutata), pull continua così gli aggiornamenti arrivano lo stesso
+            let ricevuto = try await pull()
+            if ricevuto { modificato = true }
+        } catch {
+            if erroreSync == nil { erroreSync = error }
+        }
+        if let error = erroreSync {
             let e = error as NSError
             stato = e.domain == NSURLErrorDomain ? .offline : .errore(error.localizedDescription)
+        } else {
+            stato = .fermo
+            ultimaSync = Date()
         }
+        if modificato { Notifiche.s.riprogramma() }
         inEsecuzione = false
         inCoda = coda.count
         if modificato { salvaPresto() }

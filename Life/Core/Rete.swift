@@ -12,6 +12,10 @@ struct Sessione: Codable {
 
 struct ErroreRete: LocalizedError {
     let messaggio: String
+    /// La risposta del server, se c'è stata.
+    var codice = 0
+    /// Il server ha risposto e ha detto di no: aspettare non serve.
+    var accessoPerso: Bool { [400, 401, 403].contains(codice) }
     var errorDescription: String? { messaggio }
 }
 
@@ -20,6 +24,8 @@ final class Rete: ObservableObject {
     static let s = Rete()
 
     @Published private(set) var sessione: Sessione?
+    /// Vero quando Supabase non accetta più questo accesso: senza dirlo, sync e Perf resterebbero fermi in silenzio.
+    @Published private(set) var daRifare = false
 
     private let urlBase = Config.supabaseUrl
     private let sessioneURL: URLSession = {
@@ -28,14 +34,31 @@ final class Rete: ObservableObject {
         c.waitsForConnectivity = false
         return URLSession(configuration: c)
     }()
-    private var rinnovo: Task<Void, Error>?
+    private let serratura = NSLock()
+    private var sessioneInterna: Sessione?
+    private var rinnovo: Task<String, Error>?
 
     init() {
-        sessione = Self.leggiPortachiavi()
+        let letta = Self.leggiPortachiavi()
+        sessioneInterna = letta
+        sessione = letta
     }
 
-    var connesso: Bool { sessione != nil }
-    var tokenCorrente: String? { sessione?.access }
+    var connesso: Bool {
+        serratura.lock()
+        defer { serratura.unlock() }
+        return sessioneInterna != nil
+    }
+    var tokenCorrente: String? {
+        serratura.lock()
+        defer { serratura.unlock() }
+        return sessioneInterna?.access
+    }
+    var sessioneCorrente: Sessione? {
+        serratura.lock()
+        defer { serratura.unlock() }
+        return sessioneInterna
+    }
 
     // MARK: Accesso
 
@@ -95,46 +118,101 @@ final class Rete: ObservableObject {
 
     func esci() {
         ClienteWidget.collega(indirizzo: nil)
-        sessione = nil
+        serratura.lock()
+        rinnovo?.cancel()
+        rinnovo = nil
+        sessioneInterna = nil
+        serratura.unlock()
         Self.scriviPortachiavi(nil)
+        aggiornaStato(sessione: nil, daRifare: false)
     }
 
     private func auth(_ percorso: String, corpo: J) async throws -> J {
-        let (d, _) = try await chiedi("\(urlBase)/auth/v1/\(percorso)", metodo: "POST", corpo: corpo.codificato, autenticato: false)
+        let (d, _) = try await chiedi(
+            "\(urlBase)/auth/v1/\(percorso)",
+            metodo: "POST",
+            corpo: corpo.codificato,
+            autenticato: false,
+            riprova: percorso.hasPrefix("token?grant_type=refresh")
+        )
         return J.parse(d)
     }
 
-    private func salva(_ r: J) throws {
+    @discardableResult
+    private func salva(_ r: J) throws -> Sessione {
         guard let access = r.access_token.str, let refresh = r.refresh_token.str else {
             throw ErroreRete(messaggio: "Risposta di accesso non valida.")
         }
         let durata = r.expires_in.num ?? 3600
         let s = Sessione(access: access, refresh: refresh, scade: Date().timeIntervalSince1970 + durata, userId: r.user.id.t, email: r.user.email.str)
-        sessione = s
+        serratura.lock()
+        sessioneInterna = s
+        serratura.unlock()
         Self.scriviPortachiavi(s)
+        aggiornaStato(sessione: s, daRifare: false)
+        return s
     }
 
-    /// Un token valido, rinnovandolo se serve.
-    func token() async throws -> String {
-        guard let s = sessione else { throw ErroreRete(messaggio: "Accesso non fatto") }
-        if s.scade - Date().timeIntervalSince1970 > 60 { return s.access }
-        if let rinnovo {
-            try await rinnovo.value
+    private func segnaDaRifare(_ valore: Bool) {
+        if Thread.isMainThread { daRifare = valore }
+        else { DispatchQueue.main.async { self.daRifare = valore } }
+    }
+
+    private func aggiornaStato(sessione s: Sessione?, daRifare d: Bool) {
+        if Thread.isMainThread {
+            sessione = s
+            daRifare = d
         } else {
-            let t = Task { @MainActor in
-                let r = try await self.auth("token?grant_type=refresh_token", corpo: ["refresh_token": .str(s.refresh)])
-                try self.salva(r)
+            DispatchQueue.main.async {
+                self.sessione = s
+                self.daRifare = d
             }
-            rinnovo = t
-            defer { rinnovo = nil }
-            try await t.value
         }
-        return sessione?.access ?? s.access
+    }
+
+    /// Un token valido, rinnovandolo se serve (una sola richiesta alla volta tra tutti i thread).
+    func token() async throws -> String {
+        let attuale: Sessione
+        let inCorso: Task<String, Error>
+        serratura.lock()
+        guard let s = sessioneInterna else {
+            serratura.unlock()
+            throw ErroreRete(messaggio: "Accesso non fatto", codice: 401)
+        }
+        if s.scade - Date().timeIntervalSince1970 > 60 {
+            serratura.unlock()
+            return s.access
+        }
+        if let r = rinnovo {
+            inCorso = r
+            serratura.unlock()
+            return try await inCorso.value
+        }
+        attuale = s
+        let t = Task<String, Error> {
+            defer {
+                self.serratura.lock()
+                self.rinnovo = nil
+                self.serratura.unlock()
+            }
+            do {
+                let r = try await self.auth("token?grant_type=refresh_token", corpo: ["refresh_token": .str(attuale.refresh)])
+                let nuova = try self.salva(r)
+                return nuova.access
+            } catch let e as ErroreRete where e.accessoPerso {
+                self.segnaDaRifare(true)
+                throw ErroreRete(messaggio: "L'accesso a Life è scaduto: rientra dalle Impostazioni.", codice: e.codice)
+            }
+        }
+        rinnovo = t
+        inCorso = t
+        serratura.unlock()
+        return try await inCorso.value
     }
 
     // MARK: REST
 
-    func chiedi(_ url: String, metodo: String, corpo: Data? = nil, intestazioni: [String: String] = [:], autenticato: Bool = true) async throws -> (Data, HTTPURLResponse) {
+    func chiedi(_ url: String, metodo: String, corpo: Data? = nil, intestazioni: [String: String] = [:], autenticato: Bool = true, riprova: Bool = false) async throws -> (Data, HTTPURLResponse) {
         guard let u = URL(string: url) else { throw ErroreRete(messaggio: "Indirizzo non valido") }
         var q = URLRequest(url: u)
         q.httpMethod = metodo
@@ -143,23 +221,42 @@ final class Rete: ObservableObject {
         q.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if autenticato { q.setValue("Bearer \(try await token())", forHTTPHeaderField: "Authorization") }
         for (k, v) in intestazioni { q.setValue(v, forHTTPHeaderField: k) }
-        let (d, r) = try await sessioneURL.data(for: q)
-        guard let h = r as? HTTPURLResponse else { throw ErroreRete(messaggio: "Risposta non valida") }
+        let (d, h) = try await manda(q, tentativi: riprova ? 3 : 1)
         if !(200..<300).contains(h.statusCode) {
             let e = J.parse(d)
-            throw ErroreRete(messaggio: e.msg.str ?? e.message.str ?? e.error_description.str ?? e.error.str ?? "Errore \(h.statusCode)")
+            if autenticato && h.statusCode == 401 { segnaDaRifare(true) }
+            throw ErroreRete(messaggio: e.msg.str ?? e.message.str ?? e.error_description.str ?? e.error.str ?? "Errore \(h.statusCode)", codice: h.statusCode)
         }
         return (d, h)
     }
 
+    /// Passando dal Wi-Fi alla rete del telefono una richiesta cade spesso, e subito dopo riesce.
+    private func manda(_ q: URLRequest, tentativi: Int) async throws -> (Data, HTTPURLResponse) {
+        var n = 1
+        while true {
+            do {
+                let (d, r) = try await sessioneURL.data(for: q)
+                guard let h = r as? HTTPURLResponse else { throw ErroreRete(messaggio: "Risposta non valida") }
+                if n >= tentativi || !Self.passeggero(h.statusCode) { return (d, h) }
+            } catch let e as URLError where n < tentativi && Self.passeggero(e.code) {}
+            try await Task.sleep(nanoseconds: UInt64(n) * 1_000_000_000)
+            n += 1
+        }
+    }
+
+    private static func passeggero(_ codice: Int) -> Bool { codice == 429 || (500...599).contains(codice) }
+    private static func passeggero(_ codice: URLError.Code) -> Bool {
+        [.timedOut, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .secureConnectionFailed].contains(codice)
+    }
+
     /// Una pagina di righe: `tabella?filtri`, con l'intervallo.
     func righe(_ tabella: String, _ query: String, da: Int, a: Int) async throws -> [J] {
-        let (d, _) = try await chiedi("\(urlBase)/rest/v1/\(tabella)?\(query)", metodo: "GET", intestazioni: ["Range": "\(da)-\(a)", "Range-Unit": "items"])
+        let (d, _) = try await chiedi("\(urlBase)/rest/v1/\(tabella)?\(query)", metodo: "GET", intestazioni: ["Range": "\(da)-\(a)", "Range-Unit": "items"], riprova: true)
         return J.parse(d).list
     }
 
     func upsert(_ tabella: String, _ righe: [J], conflitto: String = "id") async throws {
-        _ = try await chiedi("\(urlBase)/rest/v1/\(tabella)?on_conflict=\(conflitto)", metodo: "POST", corpo: J.arr(righe).codificato, intestazioni: ["Prefer": "resolution=merge-duplicates"])
+        _ = try await chiedi("\(urlBase)/rest/v1/\(tabella)?on_conflict=\(conflitto)", metodo: "POST", corpo: J.arr(righe).codificato, intestazioni: ["Prefer": "resolution=merge-duplicates"], riprova: true)
     }
 
     func elimina(_ tabella: String, ids: [String]) async throws {

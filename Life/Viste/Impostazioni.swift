@@ -8,6 +8,7 @@ struct VistaImpostazioni: View {
     @ObservedObject private var notifiche = Notifiche.s
     @ObservedObject private var ascolto = AscoltoPC.s
     @ObservedObject private var rete = Rete.s
+    @ObservedObject private var perf = StatoPerf.s
     @State private var password = ""
     @State private var esitoPassword: String?
     @State private var nomeCalendario = ""
@@ -185,9 +186,19 @@ struct VistaImpostazioni: View {
             }
 
             Section("Sincronizzazione") {
+                if rete.daRifare {
+                    Text("Accesso scaduto: rientra per riprendere la sincronizzazione con i tuoi dispositivi e con Perf.")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.pericoloLife)
+                    Button("Riaccedi") { rete.esci() }
+                }
                 Text(descrizioneSync).font(.subheadline).foregroundStyle(Color.secondarioLife)
+                Text(descrizionePerf).font(.subheadline).foregroundStyle(perf.errore != nil ? Color.pericoloLife : Color.secondarioLife)
                 Button {
-                    Task { @MainActor in await Archivio.s.sincronizza() }
+                    Task { @MainActor in
+                        await Archivio.s.sincronizza()
+                        await perf.aggiorna(forza: true)
+                    }
                     Logica.s.sincronizza()
                 } label: { Label("Sincronizza ora", systemImage: "arrow.clockwise") }
                 Button("Disconnetti questo dispositivo", role: .destructive) { esci() }
@@ -251,11 +262,17 @@ struct VistaImpostazioni: View {
     }
 
     private var descrizioneSync: String {
-        var s = archivio.inCoda > 0 ? "\(archivio.inCoda) modifiche in attesa" : "Tutto sincronizzato"
-        if let u = archivio.ultimaSync { s += " · ultima \(Tempo.oraRoma(u))" }
-        if case .errore(let e) = archivio.stato { s += " · \(e)" }
-        if case .offline = archivio.stato { s += " · offline" }
+        var s = statoArchivio.inCoda > 0 ? "\(statoArchivio.inCoda) modifiche in attesa" : "Tutto sincronizzato"
+        if let u = statoArchivio.ultimaSync { s += " · ultima \(Tempo.oraRoma(u))" }
+        if case .errore(let e) = statoArchivio.stato { s += " · \(e)" }
+        if case .offline = statoArchivio.stato { s += " · offline" }
         return s
+    }
+
+    private var descrizionePerf: String {
+        if let e = perf.errore { return "Perf: \(e)" }
+        if let u = perf.ultimoAggiornamento { return "Perf: aggiornato alle \(Tempo.oraRoma(u))" }
+        return "Perf: in attesa dei dati di oggi"
     }
 
     private func aggiornaCalendari(messaggio: String) {

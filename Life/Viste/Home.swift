@@ -6,11 +6,14 @@ import SwiftUI
 /// 3. Come sei messo: corpo, soldi, prove e domani, quattro riquadri.
 struct Home: View {
     @ObservedObject private var archivio = Archivio.s
+    @ObservedObject private var statoArchivio = StatoArchivio.s
     @ObservedObject private var logica = Logica.s
     @ObservedObject private var perf = StatoPerf.s
+    @ObservedObject private var rete = Rete.s
     @State private var ora = Date()
     @State private var taskAperto: TaskAperto?
     @State private var tutto = false
+    @State private var impostazioni = false
 
     private struct Voce: Identifiable {
         let id: String
@@ -108,6 +111,7 @@ struct Home: View {
 
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
+                avvisoStato
                 adesso(voci: voci, tasks: tasks, oraMin: oraMin)
                 elenco(voci, tasks: tasks, abitudini: abitudini)
                 Sezione("Come sei messo") { riquadri(carte: carte, oggi: oggi, sorgenti: sorgenti) }
@@ -122,6 +126,7 @@ struct Home: View {
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar { BottoneImpostazioni() }
         .sheet(item: $taskAperto) { a in SchedaTask(idTask: a.task.id.t) }
+        .sheet(isPresented: $impostazioni) { NavigationStack { VistaImpostazioni() } }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) {
             ora = $0
             Task { await perf.aggiorna() }
@@ -144,6 +149,79 @@ struct Home: View {
         case 13..<18: "Buon pomeriggio"
         case 18..<22: "Buonasera"
         default: "Buonanotte"
+        }
+    }
+
+    /// Avviso compatto solo quando la sincronizzazione o il collegamento con Perf non rispondono davvero.
+    @ViewBuilder
+    private var avvisoStato: some View {
+        if rete.daRifare {
+            Button {
+                tocco()
+                impostazioni = true
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Color.pericoloLife)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Accesso scaduto")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                        Text("Tocca per rientrare e riprendere aggiornamenti e Perf.")
+                            .font(.caption)
+                            .foregroundStyle(Color.secondarioLife)
+                    }
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.terziarioLife)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .vetroLife(20)
+            }
+            .buttonStyle(.plain)
+        } else if case .errore(let msg) = statoArchivio.stato {
+            Button {
+                tocco()
+                impostazioni = true
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                        .foregroundStyle(Color(hex: "#FF9500"))
+                    Text("Sincronizzazione bloccata: \(msg)")
+                        .font(.caption)
+                        .foregroundStyle(Color.secondarioLife)
+                        .lineLimit(2)
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.terziarioLife)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .vetroLife(18)
+            }
+            .buttonStyle(.plain)
+        } else if let err = perf.errore, perf.valido.isNull {
+            Button {
+                tocco()
+                Task { await perf.aggiorna(forza: true) }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "heart.slash.fill")
+                        .foregroundStyle(Color(hex: "#FF9500"))
+                    Text("Perf non aggiornato: \(err). Tocca per riprovare.")
+                        .font(.caption)
+                        .foregroundStyle(Color.secondarioLife)
+                        .lineLimit(2)
+                    Spacer(minLength: 6)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .vetroLife(18)
+            }
+            .buttonStyle(.plain)
         }
     }
 

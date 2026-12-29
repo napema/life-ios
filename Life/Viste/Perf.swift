@@ -38,6 +38,8 @@ final class StatoPerf: ObservableObject {
 
     @Published private(set) var oggi: J
     @Published private var giornata: J
+    @Published private(set) var errore: String?
+    @Published private(set) var ultimoAggiornamento: Date?
     private var ultimaLettura: Date?
     private static let chiavi = ("perf.oggi", "perf.momenti")
 
@@ -71,18 +73,49 @@ final class StatoPerf: ObservableObject {
     func aggiorna(forza: Bool = false) async {
         if !forza, let u = ultimaLettura, Date().timeIntervalSince(u) < 60 { return }
         guard Rete.s.connesso else { return }
-        ultimaLettura = Date()
-        let mio = Rete.s.sessione.map { "&user_id=eq.\($0.userId)" } ?? ""
-        async let corpo = try? Rete.s.righe("riepiloghi", "select=dati&modulo=eq.perf" + mio, da: 0, a: 0).first
-        async let detto = try? Rete.s.righe("atlas_meta", "select=valore&modulo=eq.allenamenti&chiave=eq.perf_momenti" + mio, da: 0, a: 0).first
+        let mio = Rete.s.sessioneCorrente.map { "&user_id=eq.\($0.userId)" } ?? ""
+        var errori: [String] = []
+        var riuscite = 0
+
+        async let corpo = leggi("riepiloghi", "select=dati&modulo=eq.perf" + mio)
+        async let detto = leggi("atlas_meta", "select=valore&modulo=eq.allenamenti&chiave=eq.perf_momenti" + mio)
         let (c, d) = await (corpo, detto)
-        if let n = c?.dati.oggi, !n.isNull, n != oggi {
-            oggi = n
-            UserDefaults.standard.set(n.testoJSON, forKey: Self.chiavi.0)
+
+        switch c {
+        case .success(let riga):
+            riuscite += 1
+            if let n = riga?.dati.oggi, !n.isNull, n != oggi {
+                oggi = n
+                UserDefaults.standard.set(n.testoJSON, forKey: Self.chiavi.0)
+            }
+        case .failure(let e):
+            errori.append(e.localizedDescription)
         }
-        if let n = d?.valore, !n.isNull, n != giornata {
-            giornata = n
-            UserDefaults.standard.set(n.testoJSON, forKey: Self.chiavi.1)
+
+        switch d {
+        case .success(let riga):
+            riuscite += 1
+            if let n = riga?.valore, !n.isNull, n != giornata {
+                giornata = n
+                UserDefaults.standard.set(n.testoJSON, forKey: Self.chiavi.1)
+            }
+        case .failure(let e):
+            errori.append(e.localizedDescription)
+        }
+
+        if riuscite > 0 {
+            let adesso = Date()
+            ultimaLettura = adesso
+            ultimoAggiornamento = adesso
+        }
+        errore = errori.isEmpty ? nil : errori.first
+    }
+
+    private func leggi(_ tabella: String, _ query: String) async -> Result<J?, Error> {
+        do {
+            return .success(try await Rete.s.righe(tabella, query, da: 0, a: 0).first)
+        } catch {
+            return .failure(error)
         }
     }
 }
