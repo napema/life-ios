@@ -86,8 +86,8 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
                 return msg
             }
             let c = UNMutableNotificationContent()
-            c.title = "Test notifiche Life"
-            c.body = "Funzionano correttamente (inviata alle \(Self.oraFmt.string(from: Date())))."
+            c.title = "Notifiche attive"
+            c.body = "Oggi, \(Self.oraFmt.string(from: Date())) · Tutto pronto su Life"
             c.sound = .default
             c.interruptionLevel = .active
             c.threadIdentifier = "test"
@@ -127,6 +127,7 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         let titolo: String
         let sottotitolo: String
         let corpo: String
+        let testoBreve: String
         let apri: String
         let gruppo: String
         let rilevanza: Double
@@ -134,7 +135,14 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         let alMinutoEsatto: Bool
     }
 
-    private static func estratto(_ testo: String?, maxLen: Int = 130) -> String? {
+    private static func quandoBreve(_ d: Date) -> String {
+        let g = Tempo.dataRoma(d)
+        let oggi = Tempo.dataRoma(Date())
+        let nome = g == oggi ? "Oggi" : g == Tempo.piuGiorni(oggi, 1) ? "Domani" : Tempo.etichetta(g).maiuscola
+        return "\(nome), \(Self.oraFmt.string(from: d))"
+    }
+
+    private static func estratto(_ testo: String?, maxLen: Int = 160) -> String? {
         guard let raw = testo?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
         let pulito = raw.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         if pulito.count <= maxLen { return pulito }
@@ -153,8 +161,8 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         let nome = giorno == quello ? "Oggi" : giorno == Tempo.piuGiorni(quello, 1) ? "Domani" : Tempo.etichetta(giorno).maiuscola
         if evento.all_day.vero { return "\(nome), tutto il giorno" }
         let minuti = Int((inizio.timeIntervalSince(avviso) / 60).rounded()), ora = Tempo.oraRoma(inizio)
-        if minuti <= 0 { return "Comincia adesso" }
-        return minuti < 60 ? "Tra \(minuti) minuti, alle \(ora)" : "\(nome) alle \(ora)"
+        if minuti <= 0 { return "Adesso · \(ora)" }
+        return minuti < 60 ? "Tra \(minuti) min · \(ora)" : "\(nome), \(ora)"
     }
 
     /// Più promemoria nello stesso minuto diventano uno solo, che apre la lista giusta.
@@ -162,8 +170,10 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         Dictionary(grouping: voci) { Int($0.quando.timeIntervalSince1970 / 60) }.values.flatMap { insieme -> [Voce] in
             guard insieme.count > 1, let prima = insieme.min(by: { $0.id < $1.id }) else { return insieme }
             let task = insieme.allSatisfy { $0.gruppo == "todo" }, eventi = insieme.allSatisfy { $0.gruppo == "calendario" }
-            return [Voce(id: prima.id, quando: prima.quando, titolo: "\(insieme.count) \(task ? "task" : eventi ? "impegni" : "promemoria") adesso", sottotitolo: "",
-                         corpo: insieme.map(\.titolo).sorted().joined(separator: ", "), apri: eventi ? "calendario:oggi" : "todo:oggi", gruppo: prima.gruppo, rilevanza: 1.0, alMinutoEsatto: true)]
+            let etichetta = "\(insieme.count) \(task ? "promemoria" : eventi ? "impegni" : "avvisi") · \(Self.quandoBreve(prima.quando))"
+            let elenco = insieme.map(\.testoBreve).sorted().map { "• \($0)" }.joined(separator: "\n")
+            return [Voce(id: prima.id, quando: prima.quando, titolo: etichetta, sottotitolo: "",
+                         corpo: elenco, testoBreve: etichetta, apri: eventi ? "calendario:oggi" : "todo:oggi", gruppo: prima.gruppo, rilevanza: 1.0, alMinutoEsatto: true)]
         }
     }
 
@@ -173,27 +183,47 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
         let archivio = Archivio.s
         var voci: [Voce] = []
 
-        // 1. Task e impegni: gli orari li ha scelti lui. Il titolo dice che cosa, sotto quando e dove.
+        // 1. Task e impegni in stile Apple Reminders: titolo sempre leggibile per intero, mai testo generico.
         var taskConReminder = Set<String>()
         for r in archivio.tutte("reminders") {
             guard r.deleted_at.isNull, let id = r.id.str, let quando = Tempo.data(r.remind_at.str), quando > adesso else { continue }
             if let t = r.task_id.str, let task = archivio.riga("tasks", t) {
                 if !task.deleted_at.isNull || !task.completed_at.isNull { continue }
                 taskConReminder.insert(t)
+                let nome = Self.titolo(task.title.str)
                 let progetto = task.project_id.str.flatMap { archivio.riga("projects", $0) }
                 let lista = progetto?.is_inbox.vero == true ? nil : progetto?.name.str
                 let scade = task.due_has_time.vero ? Tempo.data(task.due_at.str) : nil
-                let ora = scade.flatMap { $0.timeIntervalSince(quando) > 60 ? "Entro le \(Tempo.oraRoma($0))" : nil }
+                let momento = Self.quandoBreve(scade ?? quando)
+                let meta = [momento, lista].compactMap { $0 }.joined(separator: " · ")
                 let aperte = task.checklist.list.filter { !$0.done.vero }.count
-                let corpo = Self.estratto(task.notes.str) ?? (aperte > 0 ? "\(aperte == 1 ? "Una voce" : "\(aperte) voci") da spuntare." : "")
-                voci.append(Voce(id: id, quando: quando, titolo: Self.titolo(task.title.str), sottotitolo: [ora, lista].compactMap { $0 }.joined(separator: ", "), corpo: corpo,
-                                 apri: "task:\(t)", gruppo: "todo", rilevanza: 1.0, alMinutoEsatto: true))
+                let extra = Self.estratto(task.notes.str) ?? (aperte > 0 ? "\(aperte == 1 ? "1 voce" : "\(aperte) voci") in checklist" : nil)
+                if nome.count <= 30 && extra == nil {
+                    voci.append(Voce(id: id, quando: quando, titolo: nome, sottotitolo: "", corpo: meta, testoBreve: nome,
+                                     apri: "task:\(t)", gruppo: "todo", rilevanza: 1.0, alMinutoEsatto: true))
+                } else {
+                    let testa = lista.map { "\($0) · \(momento)" } ?? momento
+                    let corpo = extra.map { "\(nome)\n\($0)" } ?? nome
+                    voci.append(Voce(id: id, quando: quando, titolo: testa, sottotitolo: "", corpo: corpo, testoBreve: nome,
+                                     apri: "task:\(t)", gruppo: "todo", rilevanza: 1.0, alMinutoEsatto: true))
+                }
             } else if let e = r.event_id.str, let evento = archivio.riga("events", e) {
                 if !evento.deleted_at.isNull { continue }
+                let nome = Self.titolo(evento.title.str)
                 let giorno = Tempo.dataRoma(evento.start_at.str) ?? Tempo.oggi()
                 let luogo = evento.location.str?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                voci.append(Voce(id: id, quando: quando, titolo: Self.titolo(evento.title.str), sottotitolo: [Self.quando(evento, da: quando), luogo].filter { !$0.isEmpty }.joined(separator: ", "),
-                                 corpo: Self.estratto(evento.notes.str) ?? "", apri: "evento:\(e)/\(giorno)", gruppo: "calendario", rilevanza: 1.0, alMinutoEsatto: true))
+                let momento = Self.quando(evento, da: quando)
+                let meta = [momento, luogo].filter { !$0.isEmpty }.joined(separator: " · ")
+                let noteEv = Self.estratto(evento.notes.str)
+                if nome.count <= 30 && noteEv == nil {
+                    voci.append(Voce(id: id, quando: quando, titolo: nome, sottotitolo: "", corpo: meta.isEmpty ? Self.quandoBreve(quando) : meta,
+                                     testoBreve: nome, apri: "evento:\(e)/\(giorno)", gruppo: "calendario", rilevanza: 1.0, alMinutoEsatto: true))
+                } else {
+                    let testa = momento.isEmpty ? Self.quandoBreve(quando) : momento
+                    let corpo = noteEv.map { "\(nome)\n\($0)" } ?? nome
+                    voci.append(Voce(id: id, quando: quando, titolo: testa, sottotitolo: luogo, corpo: corpo,
+                                     testoBreve: nome, apri: "evento:\(e)/\(giorno)", gruppo: "calendario", rilevanza: 1.0, alMinutoEsatto: true))
+                }
             }
         }
         // Copertura automatica: se un task aperto ha un orario ma manca la riga in reminders, avvisa comunque all'ora di scadenza.
@@ -202,12 +232,22 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
                 guard task.deleted_at.isNull, task.completed_at.isNull, task.due_has_time.vero,
                       let tid = task.id.str, !taskConReminder.contains(tid),
                       let quando = Tempo.data(task.due_at.str), quando > adesso else { continue }
+                let nome = Self.titolo(task.title.str)
                 let progetto = task.project_id.str.flatMap { archivio.riga("projects", $0) }
                 let lista = progetto?.is_inbox.vero == true ? nil : progetto?.name.str
+                let momento = Self.quandoBreve(quando)
+                let meta = [momento, lista].compactMap { $0 }.joined(separator: " · ")
                 let aperte = task.checklist.list.filter { !$0.done.vero }.count
-                let corpo = Self.estratto(task.notes.str) ?? (aperte > 0 ? "\(aperte == 1 ? "Una voce" : "\(aperte) voci") da spuntare." : "")
-                voci.append(Voce(id: "auto-\(tid)", quando: quando, titolo: Self.titolo(task.title.str), sottotitolo: lista ?? "", corpo: corpo,
-                                 apri: "task:\(tid)", gruppo: "todo", rilevanza: 1.0, alMinutoEsatto: true))
+                let extra = Self.estratto(task.notes.str) ?? (aperte > 0 ? "\(aperte == 1 ? "1 voce" : "\(aperte) voci") in checklist" : nil)
+                if nome.count <= 30 && extra == nil {
+                    voci.append(Voce(id: "auto-\(tid)", quando: quando, titolo: nome, sottotitolo: "", corpo: meta, testoBreve: nome,
+                                     apri: "task:\(tid)", gruppo: "todo", rilevanza: 1.0, alMinutoEsatto: true))
+                } else {
+                    let testa = lista.map { "\($0) · \(momento)" } ?? momento
+                    let corpo = extra.map { "\(nome)\n\($0)" } ?? nome
+                    voci.append(Voce(id: "auto-\(tid)", quando: quando, titolo: testa, sottotitolo: "", corpo: corpo, testoBreve: nome,
+                                     apri: "task:\(tid)", gruppo: "todo", rilevanza: 1.0, alMinutoEsatto: true))
+                }
             }
         }
         voci = Self.unisci(voci)
@@ -219,9 +259,10 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
             let quando = Tempo.istante(g, o)
             if quando <= adesso { continue }
             let sera = o > "17:00"
-            voci.append(Voce(id: id, quando: quando, titolo: sera ? "Sei indietro con lo studio" : "Da studiare oggi", sottotitolo: "",
-                             corpo: n.corpo.t.replacingOccurrences(of: "Oggi per Rank: ", with: "").replacingOccurrences(of: " · ", with: ", "),
-                             apri: "modulo:rank", gruppo: "rank", rilevanza: 0.8, alMinutoEsatto: true))
+            let titoloRank = sera ? "Sei indietro con lo studio" : "Da studiare oggi"
+            let corpoRank = n.corpo.t.replacingOccurrences(of: "Oggi per Rank: ", with: "").replacingOccurrences(of: " · ", with: ", ")
+            voci.append(Voce(id: id, quando: quando, titolo: titoloRank, sottotitolo: "",
+                             corpo: corpoRank, testoBreve: titoloRank, apri: "modulo:rank", gruppo: "rank", rilevanza: 0.8, alMinutoEsatto: true))
         }
         DispatchQueue.main.async { GarminBridge.inviaAutomatico() }
 
@@ -256,11 +297,7 @@ final class Notifiche: NSObject, ObservableObject, UNUserNotificationCenterDeleg
                 let c = UNMutableNotificationContent()
                 c.title = v.titolo
                 if v.corpo.isEmpty {
-                    if !v.sottotitolo.isEmpty {
-                        c.body = v.sottotitolo
-                    } else {
-                        c.body = "Promemoria di Life"
-                    }
+                    c.body = v.sottotitolo.isEmpty ? Self.quandoBreve(bersaglio) : v.sottotitolo
                 } else {
                     if !v.sottotitolo.isEmpty { c.subtitle = v.sottotitolo }
                     c.body = v.corpo
