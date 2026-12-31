@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// Dove sei in Life: la Home o un modulo, e su quale pagina. Da qui passano anche widget e notifiche.
@@ -114,6 +115,8 @@ final class Scena: ObservableObject {
     func mostra(_ a: Instradatore.Apertura) async {
         try? await Task.sleep(for: .milliseconds(40))
         guard !Task.isCancelled, Instradatore.s.aperta == a else { return }
+        Ritmo.s.dove = a.modulo.nome
+        Ritmo.s.sveglia()
         withAnimation(.easeOut(duration: 0.24)) {
             modulo = a
         } completion: {
@@ -123,6 +126,8 @@ final class Scena: ObservableObject {
 
     func scopri() {
         homeCoperta = false
+        Ritmo.s.dove = "Home"
+        Ritmo.s.sveglia()
         withAnimation(.easeOut(duration: 0.2)) { modulo = nil }
     }
 }
@@ -207,6 +212,8 @@ struct MiniApp: View {
 /// Gli avvisi stanno in una finestra sopra a tutto (anche sopra i fogli aperti), che non prende i tocchi.
 enum FinestraAvvisi {
     private static var finestra: UIWindow?
+    private static var ascolto: AnyCancellable?
+    private static var spegni: DispatchWorkItem?
     @MainActor static func installa() {
         guard finestra == nil, let scena = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
         let w = UIWindow(windowScene: scena)
@@ -216,8 +223,20 @@ enum FinestraAvvisi {
         w.windowLevel = .alert + 1
         w.overrideUserInterfaceStyle = .dark
         w.isUserInteractionEnabled = false
-        w.isHidden = false
+        w.isHidden = true
         finestra = w
+        // C'è solo quando c'è un avviso: una finestra sempre stesa sopra tutto si paga a ogni fotogramma
+        ascolto = Avvisi.s.$avviso.receive(on: DispatchQueue.main).sink { a in
+            spegni?.cancel()
+            if a != nil {
+                finestra?.isHidden = false
+                Ritmo.s.sveglia()
+            } else {
+                let d = DispatchWorkItem { finestra?.isHidden = true }
+                spegni = d
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: d)
+            }
+        }
     }
 }
 
@@ -243,7 +262,10 @@ struct StratoAvvisi: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onAppear { FinestraAvvisi.installa() }
+            .onAppear {
+                FinestraAvvisi.installa()
+                Ritmo.s.installa()
+            }
             .overlay(alignment: .bottom) {
                 if let e = annulla.etichetta {
                     HStack(spacing: 12) {

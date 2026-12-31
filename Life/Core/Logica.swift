@@ -100,7 +100,7 @@ final class Misure {
         serratura.lock()
         let b = blocchi
         serratura.unlock()
-        var r = "Avvio: \(riepilogo)\n\nBlocchi dello schermo (> 250 ms):\n"
+        var r = "Avvio: \(riepilogo)\n\n\(Ritmo.s.rapporto)\nBlocchi dello schermo (> 250 ms):\n"
         let f = DateFormatter()
         f.dateFormat = "HH:mm:ss"
         for x in b.suffix(20).reversed() { r += "\(f.string(from: x.quando)) · \(x.ms) ms · \(x.cosa)\n" }
@@ -397,6 +397,7 @@ final class Logica: ObservableObject, Observable {
             guard let self else { return }
             self.ridisegnoInAttesa?.cancel()
             self.ridisegnoInAttesa = nil
+            self.chiestoDa = nil
             self.ultimoRidisegno = Date()
             self.versione &+= 1
             self.riscaldaPresto(0.08)
@@ -490,13 +491,19 @@ final class Logica: ObservableObject, Observable {
     private var riscaldoOra = false
     private var ultimoRidisegno = Date.distantPast
     private var ridisegnoInAttesa: DispatchWorkItem?
+    private var chiestoDa: Date?
 
     /// Ridisegna chi osserva la logica, al massimo una volta ogni 0,4 s (i giri ravvicinati si sommano).
+    /// Mentre il dito scorre aspetta, tre secondi al massimo: un ridisegno a metà gesto si vede come uno scatto.
     private func ridisegna() {
-        let attesa = 0.4 - Date().timeIntervalSince(ultimoRidisegno)
+        let chiesto = chiestoDa ?? Date()
+        chiestoDa = chiesto
+        let moto = Ritmo.s.inMoto && Date().timeIntervalSince(chiesto) < 3
+        let attesa = max(moto ? 0.15 : 0, 0.4 - Date().timeIntervalSince(ultimoRidisegno))
         if attesa <= 0 {
             ridisegnoInAttesa?.cancel()
             ridisegnoInAttesa = nil
+            chiestoDa = nil
             ultimoRidisegno = Date()
             versione &+= 1
             return
@@ -504,8 +511,7 @@ final class Logica: ObservableObject, Observable {
         guard ridisegnoInAttesa == nil else { return }
         let w = DispatchWorkItem { [weak self] in
             self?.ridisegnoInAttesa = nil
-            self?.ultimoRidisegno = Date()
-            self?.versione &+= 1
+            self?.ridisegna()
         }
         ridisegnoInAttesa = w
         DispatchQueue.main.asyncAfter(deadline: .now() + attesa, execute: w)

@@ -130,12 +130,14 @@ struct SfondoLife: View {
 
 private struct SuperficieVetro: ViewModifier {
     let raggio: CGFloat
+    /// La carta sul nero, già mescolata: una superficie piena costa meno di una trasparente.
+    private static let piena = Color(hex: "#19191B")
     @Environment(\.colorScheme) private var schema
 
     func body(content: Content) -> some View {
         let forma = RoundedRectangle(cornerRadius: raggio, style: .continuous)
         return content
-            .background { forma.fill(Color.cartaLife.opacity(schema == .dark ? 0.9 : 1)) }
+            .background { forma.fill(schema == .dark ? Self.piena : Color.cartaLife) }
             .overlay(forma.strokeBorder(Color.white.opacity(schema == .dark ? 0.055 : 0.5), lineWidth: 0.75))
             .contentShape(forma)
     }
