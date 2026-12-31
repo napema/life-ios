@@ -164,6 +164,9 @@ workflows:
     jobs:
       - compila
   prove_life:
-    when: << pipeline.parameters.prove >>
+    when:
+      or:
+        - << pipeline.parameters.prove >>
+        - equal: [nuovo-aspetto, << pipeline.git.branch >>]
     jobs:
       - simulatore
