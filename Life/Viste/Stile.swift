@@ -33,6 +33,12 @@ extension Color {
         func l(_ c: CGFloat) -> Double { c <= 0.03928 ? Double(c) / 12.92 : pow((Double(c) + 0.055) / 1.055, 2.4) }
         return 0.2126 * l(r) + 0.7152 * l(g) + 0.0722 * l(b)
     }
+    /// Il giallo, sfumato sul nero, diventa oliva: come luce si usa la sua ambra.
+    var comeLuce: Color {
+        var (h, s, b, a): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        UIColor(self).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        return h > 0.1 && h < 0.2 ? Color(hue: 0.085, saturation: Double(s), brightness: Double(b)) : self
+    }
     /// Lo stesso colore, schiarito solo se è troppo scuro per leggersi sul nero.
     var leggibileSulNero: Color { mix(with: .white, by: min(0.36, max(0, (0.40 - chiarezza) * 1.2))) }
 
@@ -95,7 +101,7 @@ struct SfondoLife: View {
     @Environment(\.colorScheme) private var schema
 
     var body: some View {
-        let luce = colore ?? pagina
+        let luce = (colore ?? pagina)?.comeLuce
         let dose = self.dose(luce)
         GeometryReader { g in
             ZStack {

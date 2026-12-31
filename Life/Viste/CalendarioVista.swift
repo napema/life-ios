@@ -35,6 +35,12 @@ final class StatoCalendario: ObservableObject {
         return (Color.life(primo.key), 0.6 + 0.5 * min(1, Double(minuti.values.reduce(0, +)) / 480))
     }
 
+    /// Il primo giorno in vista all'apertura.
+    func partenza(_ modo: String) -> String {
+        let g = ancora ?? Tempo.oggi()
+        return modo == "week" ? Tempo.lunediDi(g) : g
+    }
+
     struct Giorno {
         var blocchi: [BloccoEvento] = []
         var interi: [VoceIntera] = []
@@ -228,8 +234,9 @@ struct VistaCalendario: View {
     @State private var aperto: EventoAperto?
     @State private var taskAperto: TaskAperto?
     @State private var editor: NuovoEventoBersaglio?
-    @State private var visibile: String?
-    @State private var scelto: String = Tempo.oggi()
+    // Già al loro posto dal primo fotogramma: posizionarle dopo, mentre il modulo si apre, le lascia a metà strada
+    @State private var visibile: String? = StatoCalendario.s.partenza(Preferenze.s.modoCalendario)
+    @State private var scelto: String = StatoCalendario.s.ancora ?? Tempo.oggi()
     @State private var targetScrollAgenda: String?
     @State private var meseAperto = StatoCalendario.meseAperto(Preferenze.s.modoCalendario)
     @State private var calendari = false
@@ -392,8 +399,11 @@ private struct PannelloDate: View {
     /// Mentre si tira si vede una griglia ferma; da fermi, quella che si sfoglia.
     @State private var inMoto = false
     @State private var partenza: CGFloat?
-    @State private var settimana: String?
-    @State private var mese: String?
+    @State private var settimana: String? = Tempo.lunediDi(StatoCalendario.s.ancora ?? Tempo.oggi())
+    @State private var mese: String? = {
+        let (y, m, _) = Tempo.parti(StatoCalendario.s.ancora ?? Tempo.oggi())
+        return Tempo.ymd(y, m, 1)
+    }()
     @State private var conDito = false
 
     private static let riga: CGFloat = 46
@@ -696,6 +706,7 @@ private struct GrigliaGiorni: View {
             .task(id: quanti) {
                 try? await Task.sleep(for: .milliseconds(80))
                 centraSuOraAttuale(lettore)
+                await raddrizza(colonna)
             }
             .onChange(of: stato.ancora) { _, a in
                 if a == nil || a == Tempo.oggi() {
@@ -704,6 +715,19 @@ private struct GrigliaGiorni: View {
                     }
                 }
             }
+        }
+    }
+
+    /// Se la griglia si è fermata tra due giorni, la rimette in pari col giorno che deve mostrare.
+    @MainActor
+    private func raddrizza(_ colonna: CGFloat) async {
+        for _ in 0..<4 {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, let v = visibile, let i = Self.indice[v] else { return }
+            guard abs(scorrimento.x - CGFloat(i) * colonna) > 1 else { return }
+            visibile = nil
+            try? await Task.sleep(for: .milliseconds(20))
+            visibile = v
         }
     }
 

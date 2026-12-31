@@ -17,7 +17,7 @@ struct LifeApp: App {
         Notifiche.s.registraAttivita()
         Misure.s.avviaSentinella()
         // Gli avvisi dal PC (vassoio): Life resta in ascolto anche in sottofondo
-        DispatchQueue.main.async { AscoltoPC.s.avvia() }
+        if demo == nil { DispatchQueue.main.async { AscoltoPC.s.avvia() } }
     }
 
     var body: some Scene {
