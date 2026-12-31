@@ -459,7 +459,7 @@ struct VistaCalendario: View {
         .sheet(item: $taskAperto) { a in SchedaTask(idTask: a.task.id.t) }
         .sheet(item: $editor) { b in EditorEvento(bersaglio: b) }
         .onAppear {
-            let partenza = stato.ancora ?? visibile ?? oggi
+            let partenza = stato.ancora ?? oggi
             scelto = partenza
             targetScrollAgenda = partenza
             if visibile == nil { visibile = allinea(partenza) }
