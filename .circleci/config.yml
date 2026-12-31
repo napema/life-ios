@@ -116,7 +116,7 @@ jobs:
               OGGI=$(date -u +%Y-%m-%dT%H:%M:%SZ)
               REPO="napema/life-ios"
               URL="https://github.com/${REPO}/releases/download/ultima/Life.ipa"
-              cat > out/sorgente.json <<EOF
+              cat > out/sorgente.json \<<EOF
             {
               "name": "Life",
               "identifier": "it.life.sorgente",
