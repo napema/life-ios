@@ -241,9 +241,9 @@ struct VistaProgrammate: View {
         return ListaTask(
             gruppi: gruppi,
             opzioni: OpzioniRiga(mostraProgetto: true),
+            luogo: .programmate,
             contestoNuovo: gruppi.first?.contesto,
-            testata: AnyView(FiltroTag(tasks: tutti, tag: $tag)),
-            luogo: .programmate
+            testata: AnyView(FiltroTag(tasks: tutti, tag: $tag))
         )
     }
 }

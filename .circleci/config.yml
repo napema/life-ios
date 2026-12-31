@@ -33,9 +33,9 @@ jobs:
             mkdir -p out
             trap 'cp -f build-sim.log out/ 2>/dev/null || true' EXIT
             xcodebuild build-for-testing -project Life.xcodeproj -scheme Life -configuration Debug -sdk iphonesimulator \
-              -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim \
+              -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim -IDEBuildingContinueBuildingAfterErrors=YES \
               CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
-              2>&1 | tee build-sim.log | { grep -E "error:|BUILD|\*\*" | sort -u | head -120 || true; }
+              2>&1 | tee build-sim.log | { grep -E "^/.*error:|BUILD|\*\*" | sort -u | head -120 || true; }
       - run:
           name: Schermate
           command: |
