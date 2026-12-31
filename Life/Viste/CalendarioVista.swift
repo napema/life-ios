@@ -21,6 +21,20 @@ final class StatoCalendario: ObservableObject {
         didSet { UserDefaults.standard.set(altezzaOra, forKey: "calendario.altezzaOra") }
     }
 
+    /// Com'erano le date in ogni vista: solo la settimana o tutto il mese. Il Mese parte aperto, le altre chiuse.
+    static func meseAperto(_ modo: String) -> Bool {
+        UserDefaults.standard.object(forKey: "calendario.meseAperto.\(modo)") as? Bool ?? (modo == "month")
+    }
+    static func ricorda(meseAperto a: Bool, _ modo: String) { UserDefaults.standard.set(a, forKey: "calendario.meseAperto.\(modo)") }
+
+    /// La luce della pagina: il colore che occupa più ore nel giorno, e più è pieno più si vede.
+    func luce(_ g: String) -> (colore: Color, forza: Double) {
+        var minuti: [String: Int] = [:]
+        for b in giorno(g).blocchi { if let e = b.evento { minuti[colore(e) ?? "", default: 0] += max(0, b.fine - b.inizio) } }
+        guard let primo = minuti.max(by: { ($0.value, $0.key) < ($1.value, $1.key) }) else { return (.rossoCalendario, 0.5) }
+        return (Color.life(primo.key), 0.6 + 0.5 * min(1, Double(minuti.values.reduce(0, +)) / 480))
+    }
+
     struct Giorno {
         var blocchi: [BloccoEvento] = []
         var interi: [VoceIntera] = []
@@ -217,7 +231,7 @@ struct VistaCalendario: View {
     @State private var visibile: String?
     @State private var scelto: String = Tempo.oggi()
     @State private var targetScrollAgenda: String?
-    @State private var meseAperto = false
+    @State private var meseAperto = StatoCalendario.meseAperto(Preferenze.s.modoCalendario)
     @State private var calendari = false
     @State private var ora = Date()
 
@@ -230,6 +244,7 @@ struct VistaCalendario: View {
         let _ = archivio.versione
         let _ = logica.versione
         let oggi = Tempo.oggi()
+        let luce = stato.luce(scelto)
 
         VStack(spacing: 0) {
             // Le date, uguali in ogni vista: una riga di settimana che tirata giù diventa il mese
@@ -274,7 +289,7 @@ struct VistaCalendario: View {
             }
         }
         .ignoresSafeArea(.container, edges: .bottom)
-        .background { SfondoLife() }
+        .background { SfondoLife(colore: luce.colore, forza: luce.forza) }
         .overlay(alignment: .topLeading) {
             if ProcessInfo.processInfo.environment["LIFE_DEMO"] != nil {
                 Color.clear.frame(width: 2, height: 2)
@@ -313,14 +328,14 @@ struct VistaCalendario: View {
             let partenza = stato.ancora ?? visibile ?? oggi
             scelto = partenza
             targetScrollAgenda = partenza
-            meseAperto = eMese
             if visibile == nil { visibile = allinea(partenza) }
         }
         .onChange(of: modo) { _, m in
             visibile = allinea(scelto)
             targetScrollAgenda = scelto
-            meseAperto = m == "month"
+            meseAperto = StatoCalendario.meseAperto(m)
         }
+        .onChange(of: meseAperto) { _, a in StatoCalendario.ricorda(meseAperto: a, preferenze.modoCalendario) }
         .onChange(of: visibile) { _, v in
             guard let v, !eMese else { return }
             // Scorrendo la griglia il giorno scelto la segue, se è uscito da quello che si vede

@@ -38,12 +38,14 @@ final class Instradatore: ObservableObject {
             return
         }
         guard aperta?.modulo != m else { return }
-        let partenza = schedaIniziale ?? m.pagine.first?.id ?? ""
-        schedaIniziale = nil
+        var partenza = schedaIniziale ?? m.pagine.first?.id ?? ""
         if m == .calendario {
+            // Il Calendario è l'eccezione: riapre nella vista in cui l'hai lasciato
             StatoCalendario.s.ancora = nil
+            if schedaIniziale == nil, m.pagine.contains(where: { $0.id == Preferenze.s.modoCalendario }) { partenza = Preferenze.s.modoCalendario }
             Preferenze.s.modoCalendario = partenza
         }
+        schedaIniziale = nil
         contestoTask = [:]
         pagina = partenza
         aperta = Apertura(modulo: m)
@@ -152,6 +154,7 @@ struct MiniApp: View {
             }
         }
         .tint(Color(hex: modulo.colore))
+        .environment(\.accentoPagina, Color(hex: modulo.colore))
         .onChange(of: instradatore.pagina, initial: true) { _, p in viste.insert(p) }
         // la carta del ciclo e il consiglio del Riepilogo portano all'Analisi
         .onReceive(NotificationCenter.default.publisher(for: .finanzeVaiAnalisi)) { _ in

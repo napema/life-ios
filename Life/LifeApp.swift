@@ -186,6 +186,10 @@ struct Radice: View {
         case "cerca": cerca = true
         case "impostazioni": impostazioni = true
         case "widget": anteprimaWidget = true
+        case "nuovo":
+            instradatore.schedaIniziale = nil
+            instradatore.apri(.todo)
+            instradatore.nuovoTask = true
         default:
             if let m = Modulo.di(vista) { instradatore.apri(m) }
         }

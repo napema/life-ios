@@ -145,6 +145,18 @@ struct Home: View {
             }
             .ignoresSafeArea()
         }
+        // La pagina si spegne prima di passare sotto la barra: le icone hanno sempre il nero dietro
+        .overlay(alignment: .bottom) {
+            LinearGradient(stops: [
+                .init(color: Color.sfondoLife.opacity(0), location: 0),
+                .init(color: Color.sfondoLife.opacity(0.72), location: 0.45),
+                .init(color: Color.sfondoLife.opacity(0.94), location: 1),
+            ], startPoint: .top, endPoint: .bottom)
+            .frame(height: altezzaBarraLife + 70)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
         .environment(\.colorScheme, .dark)
         .sheet(item: $taskAperto) { a in SchedaTask(idTask: a.task.id.t) }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) {

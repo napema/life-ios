@@ -57,9 +57,9 @@ struct Cielo: View, Animatable {
     private typealias Tinta = (r: Double, g: Double, b: Double)
     private static func tinta(_ v: Int) -> Tinta { (Double((v >> 16) & 255) / 255, Double((v >> 8) & 255) / 255, Double(v & 255) / 255) }
     private static let grezzi: [(Double, Int, Int)] = [
-        (0, 0x05070F, 0x0B1024), (6, 0x0A1330, 0x2B2C57), (7.6, 0x223A70, 0xC9774F), (9.5, 0x174F8C, 0x5E93BD),
-        (13, 0x145092, 0x4F8FC2), (15.4, 0x1F4F88, 0xA98A72), (16.8, 0x26356C, 0xCF6843), (18.4, 0x111B40, 0x4C365F),
-        (21, 0x070B1C, 0x171E40), (24, 0x05070F, 0x0B1024),
+        (0, 0x060608, 0x101014), (6, 0x0D0E16, 0x30283A), (7.6, 0x223A70, 0xC9774F), (9.5, 0x174F8C, 0x5E93BD),
+        (13, 0x145092, 0x4F8FC2), (15.4, 0x1F4F88, 0xA98A72), (16.8, 0x26356C, 0xCF6843), (18.4, 0x101018, 0x40303E),
+        (21, 0x08080B, 0x17171C), (24, 0x060608, 0x101014),
     ]
     private static let momenti: [(h: Double, alto: Tinta, basso: Tinta)] = grezzi.map { v in (h: v.0, alto: tinta(v.1), basso: tinta(v.2)) }
 

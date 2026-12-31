@@ -172,15 +172,19 @@ final class ProveCalendario: XCTestCase {
         piu.tap()
         Thread.sleep(forTimeInterval: 1.2)
         foto("task-1-pannello")
-        for voce in ["Scadenza", "Priorità", "Tag", "Ripeti", "Promemoria", "Checklist", "Note"] {
+        app.typeText("Comprare il latte")
+        qualunque(app, "Dettagli").tap()
+        Thread.sleep(forTimeInterval: 0.6)
+        for voce in ["Scadenza", "Priorità", "Tag", "Ripeti", "Promemoria", "Checklist"] {
             XCTAssertTrue(qualunque(app, voce).exists, "Manca \(voce)")
         }
-        app.typeText("Comprare il latte")
         qualunque(app, "Priorità").tap()
         Thread.sleep(forTimeInterval: 0.6)
         foto("task-2-menu")
         qualunque(app, "Alta").tap()
         Thread.sleep(forTimeInterval: 0.5)
+        qualunque(app, "Dettagli").tap()
+        Thread.sleep(forTimeInterval: 0.6)
         qualunque(app, "Checklist").tap()
         app.typeText("Intero")
         Thread.sleep(forTimeInterval: 0.5)

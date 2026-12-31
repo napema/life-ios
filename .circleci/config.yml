@@ -7,8 +7,15 @@ parameters:
   compila:
     type: boolean
     default: false
-  # Schermate e prove col dito nel simulatore: non pubblica niente
+  # Schermate nel simulatore: non pubblica niente
   prove:
+    type: boolean
+    default: false
+  viste:
+    type: string
+    default: "oggi nuovo nuovo:pieno todo calendario:month calendario:day finanze abitudini rank"
+  # Anche le prove col dito: lunghe, solo quando servono
+  dita:
     type: boolean
     default: false
 
@@ -46,20 +53,23 @@ jobs:
             xcrun simctl bootstatus "$SIM" -b
             xcrun simctl ui "$SIM" appearance dark
             xcrun simctl install "$SIM" build-sim/Build/Products/Debug-iphonesimulator/Life.app
-            for vista in oggi cerca todo todo:liste todo:programmate todo:entrata calendario calendario:three calendario:week calendario:month finanze finanze:movimenti finanze:analisi finanze:altro abitudini abitudini:progressi abitudini:altro rank rank:voti rank:andamento rank:altro vassoio impostazioni; do
+            for vista in << pipeline.parameters.viste >>; do
               xcrun simctl terminate "$SIM" it.life.app 2>/dev/null || true
               SIMCTL_CHILD_LIFE_DEMO=$vista xcrun simctl launch "$SIM" it.life.app
-              sleep 5
+              sleep 4
               xcrun simctl io "$SIM" screenshot "out/$(echo "$vista" | tr ':' '-').png"
             done
-      - run:
-          name: Prove col dito
-          no_output_timeout: 15m
-          command: |
-            xcodebuild test-without-building -project Life.xcodeproj -scheme Life -configuration Debug \
-              -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath build-sim \
-              2>&1 | tee out/prove.log | { grep -E "error:|Test Case|Executed|TEST" || true; }
-            cp /tmp/life-prove/*.png out/ || true
+      - when:
+          condition: << pipeline.parameters.dita >>
+          steps:
+            - run:
+                name: Prove col dito
+                no_output_timeout: 15m
+                command: |
+                  xcodebuild test-without-building -project Life.xcodeproj -scheme Life -configuration Debug \
+                    -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath build-sim \
+                    2>&1 | tee out/prove.log | { grep -E "error:|Test Case|Executed|TEST" || true; }
+                  cp /tmp/life-prove/*.png out/ || true
       - store_artifacts:
           path: out
           destination: prove

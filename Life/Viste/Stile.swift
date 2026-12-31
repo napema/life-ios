@@ -22,9 +22,19 @@ extension Color {
     }
 
     static let accentoLife = Color(hex: "#0A84FF")
-    /// Grafite quasi nera e schede fumé, gli stessi di Perf: le due app sono una coppia.
-    static let sfondoLife = doppio("#F2F2F6", "#101116")
-    static let cartaLife = doppio("#FFFFFF", "#20222A")
+    /// Nero neutro, non pece e senza blu: il colore lo mette solo la luce della pagina.
+    static let sfondoLife = doppio("#F2F2F6", "#0B0B0D")
+    static let cartaLife = doppio("#FFFFFF", "#1A1A1D")
+
+    /// Quanto è chiaro all'occhio, da 0 a 1: un giallo pesa molto più di un indaco.
+    var chiarezza: Double {
+        var (r, g, b, a): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
+        func l(_ c: CGFloat) -> Double { c <= 0.03928 ? Double(c) / 12.92 : pow((Double(c) + 0.055) / 1.055, 2.4) }
+        return 0.2126 * l(r) + 0.7152 * l(g) + 0.0722 * l(b)
+    }
+    /// Lo stesso colore, schiarito solo se è troppo scuro per leggersi sul nero.
+    var leggibileSulNero: Color { mix(with: .white, by: min(0.36, max(0, (0.40 - chiarezza) * 1.2))) }
 
     private static func doppio(_ chiaro: String, _ scuro: String) -> Color {
         let a = UIColor(Color(hex: chiaro)), b = UIColor(Color(hex: scuro))
@@ -69,14 +79,46 @@ struct Modulo: Identifiable, Hashable {
     static func di(_ id: String) -> Modulo? { ([todo, calendario] + elenco + [vassoio]).first { $0.id == id } }
 }
 
-/// Il fondo di ogni pagina: grafite piena. Il colore sta nelle cose, non dietro (la Home ha il suo cielo).
+extension EnvironmentValues {
+    /// Il colore del modulo aperto: lo prendono anche i suoi fogli.
+    @Entry var accentoPagina: Color? = nil
+}
+
+/// Il fondo di ogni pagina: nero, con una luce sola in alto a sinistra, dello stesso colore di quello che
+/// c'è sullo schermo (il posto è quello di Perf). I colori chiari si dosano meno, gli scuri di più.
 struct SfondoLife: View {
-    var colore: Color = .accentoLife
+    var colore: Color? = nil
+    /// 1 è la dose normale; il Calendario la muove con quanto è pieno il giorno.
+    var forza: Double = 1
+    private static let gradini: [(quanto: Double, dove: CGFloat)] = [(1, 0), (0.78, 0.18), (0.50, 0.38), (0.25, 0.58), (0.08, 0.80), (0, 1)]
+    @Environment(\.accentoPagina) private var pagina
+    @Environment(\.colorScheme) private var schema
 
     var body: some View {
-        Color.sfondoLife
-            .ignoresSafeArea()
-            .accessibilityHidden(true)
+        let luce = colore ?? pagina
+        let dose = self.dose(luce)
+        GeometryReader { g in
+            ZStack {
+                Color.sfondoLife
+                if let luce {
+                    // Si spegne a gradini morbidi: niente bordo del cerchio
+                    RadialGradient(
+                        stops: Self.gradini.map { Gradient.Stop(color: luce.opacity(dose * $0.quanto), location: $0.dove) },
+                        center: UnitPoint(x: 0.2, y: 0), startRadius: 0, endRadius: max(1, g.size.width * 1.05)
+                    )
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.5), value: luce)
+        .animation(.easeInOut(duration: 0.5), value: forza)
+        .accessibilityHidden(true)
+    }
+
+    private func dose(_ c: Color?) -> Double {
+        guard let c else { return 0 }
+        let peso = pow(0.32 / max(0.05, c.chiarezza), 0.4)
+        return min(0.24, max(0.12, 0.18 * peso)) * forza * (schema == .dark ? 1 : 0.6)
     }
 }
 
@@ -87,7 +129,7 @@ private struct SuperficieVetro: ViewModifier {
     func body(content: Content) -> some View {
         let forma = RoundedRectangle(cornerRadius: raggio, style: .continuous)
         return content
-            .background { forma.fill(Color.cartaLife) }
+            .background { forma.fill(Color.cartaLife.opacity(schema == .dark ? 0.9 : 1)) }
             .overlay(forma.strokeBorder(Color.white.opacity(schema == .dark ? 0.055 : 0.5), lineWidth: 0.75))
             .contentShape(forma)
     }
@@ -320,7 +362,7 @@ struct Foglio<Contenuto: View>: View {
 
 /// Il contenitore ordinato delle schermate dei moduli (LazyVStack per fluidità a 120Hz).
 struct Pagina<Contenuto: View>: View {
-    var colore: Color = .accentoLife
+    var colore: Color? = nil
     @ViewBuilder var contenuto: () -> Contenuto
     var body: some View {
         ScrollView {

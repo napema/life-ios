@@ -117,6 +117,7 @@ struct BarraLife: View {
 
     // MARK: Sulla Home
 
+    /// Il vetro resta, ma fumé: colori schiariti dove servono e nomi bianchi pieni.
     private var moduli: some View {
         HStack(spacing: 0) {
             ForEach(Modulo.app) { m in
@@ -124,15 +125,16 @@ struct BarraLife: View {
                     tocco()
                     instradatore.apri(m)
                 } label: {
-                    voce(m.nome == "Calendario" ? "Calendario" : m.nome, m.icona, Color(hex: m.colore), Color.primary.opacity(0.78))
+                    voce(m.nome, m.icona, Color(hex: m.colore).leggibileSulNero, .white, grande: true)
                 }
                 .buttonStyle(StilePremuto())
             }
         }
         .padding(.horizontal, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .glassEffect(.regular.tint(.black.opacity(0.36)).interactive(), in: .capsule)
         .glassEffectID("centro", in: vetro)
+        .environment(\.colorScheme, .dark)
     }
 
     // MARK: Dentro un modulo
@@ -189,14 +191,14 @@ struct BarraLife: View {
         .glassEffectID("centro", in: vetro)
     }
 
-    private func voce(_ titolo: String, _ icona: String, _ coloreIcona: Color, _ coloreTesto: Color) -> some View {
+    private func voce(_ titolo: String, _ icona: String, _ coloreIcona: Color, _ coloreTesto: Color, grande: Bool = false) -> some View {
         VStack(spacing: 3) {
             Image(systemName: icona)
-                .font(.system(size: 18, weight: .semibold))
+                .font(.system(size: grande ? 21 : 18, weight: .semibold))
                 .foregroundStyle(coloreIcona)
-                .frame(height: 22)
+                .frame(height: grande ? 24 : 22)
             Text(titolo)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: grande ? 10.5 : 10, weight: grande ? .semibold : .medium))
                 .foregroundStyle(coloreTesto)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
