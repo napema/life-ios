@@ -133,7 +133,7 @@ jobs:
           xcrun simctl bootstatus "$SIM" -b
           xcrun simctl install "$SIM" build-sim/Build/Products/Debug-iphonesimulator/Life.app
           mkdir -p screenshot
-          for vista in login oggi app cerca widget todo calendario calendario:three calendario:week calendario:month finanze finanze:movimenti abitudini allenamenti mobilita pasti impostazioni; do
+          for vista in login widget oggi cerca todo todo:liste todo:programmate todo:entrata calendario calendario:three calendario:week calendario:month finanze finanze:movimenti finanze:analisi finanze:altro abitudini abitudini:progressi abitudini:altro rank rank:voti rank:andamento rank:altro vassoio impostazioni; do
             xcrun simctl terminate "$SIM" it.life.app || true
             SIMCTL_CHILD_LIFE_DEMO=$vista xcrun simctl launch "$SIM" it.life.app
             sleep 7

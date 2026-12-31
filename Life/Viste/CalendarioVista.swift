@@ -204,23 +204,12 @@ private final class ScorrimentoCalendario: ObservableObject {
 
 // MARK: - La schermata
 
-private enum StatoSplit: String, Equatable {
-    case agendaAmpia
-    case divisa
-    case calendario
-}
-
-private let genRigidoCalendario = UIImpactFeedbackGenerator(style: .rigid)
-
 struct VistaCalendario: View {
-    /// Ogni scheda della barra ha la sua vista: quelle nascoste non seguono le altre.
     let modo: String
     @ObservedObject private var archivio = Archivio.s
     @ObservedObject private var logica = Logica.s
     @ObservedObject private var preferenze = Preferenze.s
     @ObservedObject private var stato = StatoCalendario.s
-    @ObservedObject private var trascinamento = Trascinamento.s
-    @AppStorage("calendario.split") private var splitRaw = StatoSplit.divisa.rawValue
     @Namespace private var zoom
     @State private var aperto: EventoAperto?
     @State private var taskAperto: TaskAperto?
@@ -228,215 +217,89 @@ struct VistaCalendario: View {
     @State private var visibile: String?
     @State private var scelto: String = Tempo.oggi()
     @State private var targetScrollAgenda: String?
-    @State private var dragStartAgendaH: CGFloat?
-    @State private var liveAgendaH: CGFloat?
-    @State private var sogliaHaptic: StatoSplit?
+    @State private var meseAperto = false
+    @State private var calendari = false
     @State private var ora = Date()
-
-    private var split: StatoSplit {
-        get { StatoSplit(rawValue: splitRaw) ?? .divisa }
-        nonmutating set { splitRaw = newValue.rawValue }
-    }
 
     /// Anche una seduta si apre qui: si sposta come un evento, e da lì si va in Perf.
     private func apriVoce(_ e: J) { aperto = EventoAperto(evento: e) }
 
-    private var eMese: Bool { modo == "month" || modo == "agenda" }
-
-    private func divisaH(totale: CGFloat, separeH: CGFloat) -> CGFloat {
-        if eMese {
-            return max(160, totale - min(max(totale * 0.45, 276), 340) - separeH)
-        } else {
-            return max(160, totale * 0.46 - separeH)
-        }
-    }
-
-    private func altezzaAgenda(per s: StatoSplit, totale: CGFloat, separeH: CGFloat, maxAgendaH: CGFloat) -> CGFloat {
-        switch s {
-        case .calendario: return 0
-        case .divisa: return min(maxAgendaH, divisaH(totale: totale, separeH: separeH))
-        case .agendaAmpia: return maxAgendaH
-        }
-    }
-
-    private func statoDa(agendaH: CGFloat, divisaH: CGFloat, maxH: CGFloat) -> StatoSplit {
-        if agendaH < 72 { return .calendario }
-        if agendaH > (divisaH + maxH) * 0.52 { return .agendaAmpia }
-        return .divisa
-    }
+    private var eMese: Bool { modo == "month" }
 
     var body: some View {
         let _ = archivio.versione
         let _ = logica.versione
         let oggi = Tempo.oggi()
 
-        GeometryReader { geo in
-            let totale = max(360, geo.size.height)
-            let separeH: CGFloat = 30
-            let minTopH: CGFloat = eMese ? 92 : max(196, totale * 0.28)
-            let maxAgendaH = max(160, totale - minTopH - separeH)
-            let dH = min(maxAgendaH, divisaH(totale: totale, separeH: separeH))
-            let agendaRiposo = altezzaAgenda(per: split, totale: totale, separeH: separeH, maxAgendaH: maxAgendaH)
-            let agendaCorrente = liveAgendaH ?? agendaRiposo
-            let trascinando = liveAgendaH != nil
-            let fracBarra = min(1, max(0, agendaCorrente / 30))
-            let sepEff = separeH * fracBarra
-            let topH = max(minTopH, totale - agendaCorrente - sepEff)
-
-            ZStack(alignment: .bottom) {
-                VStack(spacing: 0) {
-                    // Pannello superiore: Mese / Giorno / 3 giorni / Settimana
-                    Group {
-                        if eMese {
-                            GrigliaMeseSplit(
-                                visibile: $visibile,
-                                scelto: $scelto,
-                                altezza: topH,
-                                selezionaGiorno: { g in
-                                    stato.ancora = g
-                                    scelto = g
-                                    targetScrollAgenda = g
-                                },
-                                apriGiorno: { g in
-                                    toccoSelezione()
-                                    stato.ancora = g
-                                    scelto = g
-                                    withAnimation(.snappy(duration: 0.25)) { preferenze.modoCalendario = "day" }
-                                }
-                            )
-                        } else {
-                            GrigliaGiorni(
-                                quanti: modo == "week" ? 7 : modo == "three" ? 3 : 1,
-                                visibile: $visibile,
-                                zoom: zoom,
-                                apriEvento: { apriVoce($0) },
-                                apriTask: { taskAperto = TaskAperto(task: $0) },
-                                nuovo: { editor = $0 },
-                                bozza: editor
-                            )
-                            .overlay(alignment: .bottom) {
-                                if preferenze.modoCalendario == modo {
-                                    BarraBloccoScelto { aperto = EventoAperto(evento: $0) }
-                                }
-                            }
-                        }
-                    }
-                    .frame(width: geo.size.width, height: topH)
-                    .clipped()
-
-                    // Spazio riservato alla barra del separatore quando aperta
-                    Color.clear.frame(height: sepEff)
-
-                    // Pannello inferiore: agenda cronologica continua (Equatable -> 0 re-render durante il drag)
-                    if agendaCorrente > 0.5 {
-                        AgendaCalendario(
-                            scelto: scelto,
-                            targetScroll: targetScrollAgenda,
-                            versioneDati: archivio.versione,
-                            versioneTraining: logica.versione,
-                            oraMin: minutiCalendario(Tempo.oraRoma(ora)),
-                            mostraTastoGiornata: eMese,
-                            selezionaGiorno: { g in
-                                toccoSelezione()
-                                scelto = g
-                                stato.ancora = g
-                                if !eMese {
-                                    withAnimation(.snappy(duration: 0.25)) { visibile = allinea(g) }
-                                }
-                            },
-                            apriGiorno: { g in
-                                toccoSelezione()
-                                stato.ancora = g
-                                scelto = g
-                                withAnimation(.snappy(duration: 0.25)) { preferenze.modoCalendario = "day" }
-                            },
-                            apriEvento: { apriVoce($0) },
-                            apriTask: { taskAperto = TaskAperto(task: $0) },
-                            nuovo: { editor = $0 }
-                        )
-                        .equatable()
-                        .frame(width: geo.size.width, height: agendaCorrente)
-                        .clipped()
-                    }
-                }
-                .frame(width: geo.size.width, height: totale, alignment: .top)
-
-                // UNICA maniglia sempre montata (mai unmount durante il drag -> zero flicker)
-                manigliaSplit(
-                    totaleLarghezza: geo.size.width,
-                    agendaRiposo: agendaRiposo,
-                    dH: dH,
-                    maxAgendaH: maxAgendaH,
-                    agendaCorrente: agendaCorrente,
-                    fracBarra: fracBarra,
-                    trascinando: trascinando
+        VStack(spacing: 0) {
+            // Le date, uguali in ogni vista: una riga di settimana che tirata giù diventa il mese
+            PannelloDate(scelto: scelto, meseAperto: $meseAperto, margine: modo == "week" ? margineOreCalendario : 0, scegli: scegli)
+            Divider()
+            if eMese {
+                AgendaCalendario(
+                    scelto: scelto,
+                    targetScroll: targetScrollAgenda,
+                    versioneDati: archivio.versione,
+                    versioneTraining: logica.versione,
+                    oraMin: minutiCalendario(Tempo.oraRoma(ora)),
+                    selezionaGiorno: { g in
+                        toccoSelezione()
+                        scegli(g)
+                    },
+                    apriGiorno: { g in
+                        toccoSelezione()
+                        scegli(g)
+                        withAnimation(.snappy(duration: 0.25)) { preferenze.modoCalendario = "day" }
+                    },
+                    apriEvento: { apriVoce($0) },
+                    apriTask: { taskAperto = TaskAperto(task: $0) },
+                    nuovo: { editor = $0 }
                 )
+                .equatable()
+            } else {
+                GrigliaGiorni(
+                    quanti: modo == "week" ? 7 : modo == "three" ? 3 : 1,
+                    visibile: $visibile,
+                    zoom: zoom,
+                    apriEvento: { apriVoce($0) },
+                    apriTask: { taskAperto = TaskAperto(task: $0) },
+                    nuovo: { editor = $0 },
+                    bozza: editor
+                )
+                .id(modo)
+                .overlay(alignment: .bottom) {
+                    BarraBloccoScelto { aperto = EventoAperto(evento: $0) }
+                        .padding(.bottom, altezzaBarraLife + 34)
+                }
             }
-            .frame(width: geo.size.width, height: totale)
         }
-        .coordinateSpace(name: "splitCalendario")
-        .background { SfondoLife(colore: .rossoCalendario) }
+        .ignoresSafeArea(.container, edges: .bottom)
+        .background { SfondoLife() }
         .overlay(alignment: .topLeading) {
-            if ProcessInfo.processInfo.environment["LIFE_DEMO"] != nil, preferenze.modoCalendario == modo {
+            if ProcessInfo.processInfo.environment["LIFE_DEMO"] != nil {
                 Color.clear.frame(width: 2, height: 2)
                     .accessibilityElement()
                     .accessibilityIdentifier("calendario.visibile")
-                    .accessibilityLabel(visibile ?? "")
+                    .accessibilityLabel(eMese ? scelto : visibile ?? "")
                 EtichettaBlocchi()
             }
         }
         .navigationTitle(titolo)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { calendari = true } label: { Image(systemName: "line.3.horizontal.decrease") }
+                    .accessibilityLabel("Calendari")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Oggi") {
                     toccoSelezione()
-                    stato.ancora = oggi
-                    scelto = oggi
-                    targetScrollAgenda = oggi
-                    withAnimation(.snappy(duration: 0.28)) { visibile = allinea(oggi) }
+                    targetScrollAgenda = nil
+                    scegli(oggi)
                 }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Picker("Vista", selection: Binding(
-                        get: { eMese ? "month" : modo },
-                        set: { nuovoModo in
-                            toccoSelezione()
-                            withAnimation(.snappy(duration: 0.25)) { preferenze.modoCalendario = nuovoModo }
-                        }
-                    )) {
-                        Label("Mese", systemImage: "calendar").tag("month")
-                        Label("Giorno", systemImage: "calendar.day.timeline.left").tag("day")
-                        Label("3 giorni", systemImage: "rectangle.split.3x1").tag("three")
-                        Label("Settimana", systemImage: "calendar.badge.clock").tag("week")
-                    }
-                    Divider()
-                    Button {
-                        toccoSelezione()
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-                            split = split == .calendario ? .divisa : .calendario
-                            liveAgendaH = nil
-                        }
-                    } label: {
-                        Label(
-                            split == .calendario ? "Mostra lista eventi" : "Nascondi lista eventi",
-                            systemImage: split == .calendario ? "rectangle.split.1x2" : "rectangle"
-                        )
-                    }
-                } label: {
-                    Image(systemName: iconaModo)
-                }
-                .accessibilityLabel("Cambia vista calendario")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    tocco()
-                    let g = stato.ancora ?? scelto
-                    editor = NuovoEventoBersaglio(giorno: g, inizio: "09:00", fine: "10:00")
-                } label: { Image(systemName: "plus") }
             }
         }
+        .sheet(isPresented: $calendari) { FoglioCalendari() }
         .sheet(item: $aperto) { a in
             DettaglioEvento(evento: a.evento) { id in
                 editor = NuovoEventoBersaglio(idEvento: id)
@@ -450,23 +313,22 @@ struct VistaCalendario: View {
             let partenza = stato.ancora ?? visibile ?? oggi
             scelto = partenza
             targetScrollAgenda = partenza
+            meseAperto = eMese
             if visibile == nil { visibile = allinea(partenza) }
         }
+        .onChange(of: modo) { _, m in
+            visibile = allinea(scelto)
+            targetScrollAgenda = scelto
+            meseAperto = m == "month"
+        }
         .onChange(of: visibile) { _, v in
-            guard let v else { return }
-            if !eMese, preferenze.modoCalendario == modo {
-                if v != stato.ancora { stato.ancora = v }
-                // Se l'utente scorre la griglia orizzontalmente, aggiorna agenda (senza sovrascrivere se scelto è già nella settimana visibile)
-                let dentroFinestra: Bool = {
-                    if modo == "day" { return scelto == v }
-                    let n = modo == "week" ? 7 : 3
-                    let fine = Tempo.piuGiorni(v, n - 1)
-                    return scelto >= v && scelto <= fine
-                }()
-                if !dentroFinestra {
-                    scelto = v
-                    targetScrollAgenda = v
-                }
+            guard let v, !eMese else { return }
+            // Scorrendo la griglia il giorno scelto la segue, se è uscito da quello che si vede
+            let fine = Tempo.piuGiorni(v, (modo == "week" ? 7 : modo == "three" ? 3 : 1) - 1)
+            if scelto < v || scelto > fine {
+                scelto = v
+                targetScrollAgenda = v
+                stato.ancora = v
             }
         }
         .onChange(of: stato.ancora) { _, a in
@@ -475,154 +337,283 @@ struct VistaCalendario: View {
                 scelto = a
                 targetScrollAgenda = a
             }
-            if allinea(a) != visibile.map(allinea) {
-                visibile = allinea(a)
-            }
+            if !dentro(a) { visibile = allinea(a) }
         }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { ora = $0 }
     }
 
-    private func manigliaSplit(
-        totaleLarghezza: CGFloat,
-        agendaRiposo: CGFloat,
-        dH: CGFloat,
-        maxAgendaH: CGFloat,
-        agendaCorrente: CGFloat,
-        fracBarra: CGFloat,
-        trascinando: Bool
-    ) -> some View {
-        let nascosta = trascinamento.selezionata && split == .calendario && !trascinando
-        return ZStack {
-            // Versione docked (barra intera con hairline, etichetta "Eventi", grip e chevron giù)
-            ZStack {
-                Color.sfondoLife.opacity(0.001)
-                VStack(spacing: 0) {
-                    Rectangle()
-                        .fill(Color.lineaLife.opacity(0.45))
-                        .frame(height: 0.5)
-                    Spacer(minLength: 0)
-                }
-                HStack {
-                    Text("Eventi")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.terziarioLife)
-                        .padding(.leading, 16)
-                    Spacer()
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.terziarioLife)
-                        .frame(width: 44, height: 30)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            guard fracBarra > 0.5 else { return }
-                            genRigidoCalendario.impactOccurred()
-                            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-                                split = .calendario
-                                liveAgendaH = nil
-                            }
-                        }
-                        .padding(.trailing, 4)
-                }
-                Capsule()
-                    .fill(Color.secondary.opacity(0.6))
-                    .frame(width: 44, height: 5)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 30)
-            .opacity(fracBarra)
-
-            // Versione chiusa (pillola Liquid Glass flottante, senza StilePremuto)
-            HStack(spacing: 7) {
-                Image(systemName: "chevron.up")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(Color.rossoCalendario)
-                Text("Eventi · \(Tempo.etichetta(scelto).maiuscola)")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.primary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 18)
-            .frame(height: 40)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .opacity(1 - fracBarra)
-        }
-        .frame(width: (split == .calendario && !trascinando) ? 230 : totaleLarghezza, height: 44)
-        .contentShape(Rectangle())
-        .opacity(nascosta ? 0 : 1)
-        .allowsHitTesting(!nascosta)
-        .offset(y: -(agendaCorrente + (1 - fracBarra) * 14))
-        .onTapGesture {
-            guard split == .calendario && !trascinando else { return }
-            toccoSelezione()
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-                split = .divisa
-                liveAgendaH = nil
-            }
-        }
-        .highPriorityGesture(
-            DragGesture(minimumDistance: 2, coordinateSpace: .named("splitCalendario"))
-                .onChanged { g in
-                    let base = dragStartAgendaH ?? agendaRiposo
-                    if dragStartAgendaH == nil {
-                        dragStartAgendaH = base
-                        sogliaHaptic = split
-                    }
-                    let grezzo = base - g.translation.height
-                    let bloccato: CGFloat
-                    if grezzo < 0 {
-                        bloccato = 0
-                    } else if grezzo > maxAgendaH {
-                        bloccato = maxAgendaH + (grezzo - maxAgendaH) * 0.16
-                    } else {
-                        bloccato = grezzo
-                    }
-                    liveAgendaH = bloccato
-                    let prossima = statoDa(agendaH: bloccato, divisaH: dH, maxH: maxAgendaH)
-                    if prossima != sogliaHaptic {
-                        sogliaHaptic = prossima
-                        if prossima == .calendario {
-                            genRigidoCalendario.impactOccurred()
-                        } else {
-                            toccoSelezione()
-                        }
-                    }
-                }
-                .onEnded { g in
-                    let base = dragStartAgendaH ?? agendaRiposo
-                    let previsto = base - g.predictedEndTranslation.height
-                    let finale = statoDa(agendaH: max(0, min(maxAgendaH, previsto)), divisaH: dH, maxH: maxAgendaH)
-                    dragStartAgendaH = nil
-                    sogliaHaptic = nil
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-                        split = finale
-                        liveAgendaH = nil
-                    }
-                }
-        )
-        .accessibilityLabel("Regola altezza lista eventi")
+    private func scegli(_ g: String) {
+        scelto = g
+        targetScrollAgenda = g
+        if !eMese, !dentro(g) || modo == "three" { withAnimation(.snappy(duration: 0.28)) { visibile = allinea(g) } }
+        stato.ancora = g
     }
 
-    private var iconaModo: String {
-        switch modo {
-        case "day": return "calendar.day.timeline.left"
-        case "three": return "rectangle.split.3x1"
-        case "week": return "calendar.badge.clock"
-        default: return "calendar"
-        }
+    /// Il giorno è già sotto gli occhi.
+    private func dentro(_ g: String) -> Bool {
+        guard let v = visibile else { return false }
+        return g >= v && g <= Tempo.piuGiorni(v, (modo == "week" ? 7 : modo == "three" ? 3 : 1) - 1)
     }
 
-    private func allinea(_ g: String) -> String {
-        if modo == "week" { return Tempo.lunediDi(g) }
-        if eMese {
-            let (y, m, _) = Tempo.parti(g)
-            return Tempo.ymd(y, m, 1)
-        }
-        return g
-    }
+    private func allinea(_ g: String) -> String { modo == "week" ? Tempo.lunediDi(g) : g }
 
     private var titolo: String {
-        let (y, m, _) = Tempo.parti(visibile ?? stato.ancora ?? Tempo.oggi())
+        let (y, m, _) = Tempo.parti(scelto)
         return "\(Tempo.mesiLunghi[m - 1]) \(y)"
+    }
+}
+
+/// La settimana che, tirata giù, diventa il mese: è la stessa griglia, che si scopre riga per riga.
+/// Ai due estremi si sfoglia di lato, per settimane o per mesi.
+private struct PannelloDate: View {
+    let scelto: String
+    @Binding var meseAperto: Bool
+    /// Nella vista settimana i giorni stanno sopra le loro colonne.
+    let margine: CGFloat
+    let scegli: (String) -> Void
+
+    @ObservedObject private var stato = StatoCalendario.s
+    @State private var altezza: CGFloat = 46
+    /// Mentre si tira si vede una griglia ferma; da fermi, quella che si sfoglia.
+    @State private var inMoto = false
+    @State private var partenza: CGFloat?
+    @State private var settimana: String?
+    @State private var mese: String?
+    @State private var conDito = false
+
+    private static let riga: CGFloat = 46
+    private static let settimane: [String] = {
+        let primo = Tempo.lunediDi(Tempo.piuGiorni(Tempo.oggi(), -7 * 60))
+        return (0..<120).map { Tempo.piuGiorni(primo, $0 * 7) }
+    }()
+    private static let mesi: [String] = {
+        let (y, m, _) = Tempo.parti(Tempo.oggi())
+        let primo = Tempo.piuMesi(Tempo.ymd(y, m, 1), -36)
+        return (0..<72).map { Tempo.piuMesi(primo, $0) }
+    }()
+    private static let lettere = ["L", "M", "M", "G", "V", "S", "D"]
+
+    private func primo(_ g: String) -> String {
+        let (y, m, _) = Tempo.parti(g)
+        return Tempo.ymd(y, m, 1)
+    }
+
+    /// In che riga del suo mese cade il giorno scelto.
+    private var rigaScelta: Int {
+        let inizio = Tempo.lunediDi(primo(scelto))
+        let l = Tempo.lunediDi(scelto)
+        return (0..<6).first { Tempo.piuGiorni(inizio, $0 * 7) == l } ?? 0
+    }
+
+    var body: some View {
+        let quota = min(1, max(0, (altezza - Self.riga) / (Self.riga * 5)))
+        let rientro = margine * (1 - quota)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ForEach(0..<7, id: \.self) { i in
+                    Text(Self.lettere[i])
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(i >= 5 ? Color.terziarioLife : Color.secondarioLife)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.leading, rientro)
+            .frame(height: 20)
+
+            ZStack(alignment: .top) {
+                grigliaMese(primo(scelto), attenua: quota)
+                    .padding(.leading, rientro)
+                    .offset(y: -CGFloat(rigaScelta) * Self.riga * (1 - quota))
+                    .opacity(inMoto ? 1 : 0)
+                    .animation(nil, value: inMoto)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                if !inMoto {
+                    Group {
+                        if meseAperto { paginaMesi } else { paginaSettimane }
+                    }
+                    .transition(.identity)
+                }
+            }
+            .frame(height: altezza, alignment: .top)
+            .clipped()
+
+            Capsule()
+                .fill(Color.primary.opacity(0.22))
+                .frame(width: 34, height: 4.5)
+                .frame(maxWidth: .infinity)
+                .frame(height: 17)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    toccoSelezione()
+                    vai(meseAperto: !meseAperto)
+                }
+                .accessibilityElement()
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(meseAperto ? "Mostra la settimana" : "Mostra il mese")
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(tira)
+        .onAppear {
+            altezza = meseAperto ? Self.riga * 6 : Self.riga
+            allineaPagine()
+        }
+        .onChange(of: meseAperto) { _, a in
+            guard partenza == nil, altezza != (a ? Self.riga * 6 : Self.riga) else { return }
+            vai(meseAperto: a)
+        }
+        .onChange(of: scelto) { _, _ in
+            guard !inMoto else { return allineaPagine() }
+            withAnimation(.snappy(duration: 0.28)) { allineaPagine() }
+        }
+    }
+
+    private func allineaPagine() {
+        let s = Tempo.lunediDi(scelto)
+        let m = primo(scelto)
+        if settimana != s { settimana = s }
+        if mese != m { mese = m }
+    }
+
+    private func vai(meseAperto a: Bool) {
+        inMoto = true
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+            altezza = a ? Self.riga * 6 : Self.riga
+        } completion: {
+            guard partenza == nil else { return }
+            inMoto = false
+        }
+        meseAperto = a
+    }
+
+    private var tira: some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { g in
+                if partenza == nil {
+                    // Di lato si sfoglia, in su e in giù si apre
+                    guard abs(g.translation.height) > abs(g.translation.width) * 1.3 else { return }
+                    partenza = altezza - g.translation.height
+                    inMoto = true
+                }
+                guard let base = partenza else { return }
+                let massimo = Self.riga * 6
+                let grezza = base + g.translation.height
+                altezza = grezza > massimo ? massimo + (grezza - massimo) * 0.12 : max(Self.riga, grezza)
+            }
+            .onEnded { g in
+                guard let base = partenza else { return }
+                partenza = nil
+                let prevista = base + g.predictedEndTranslation.height
+                let apre = prevista > Self.riga * (meseAperto ? 4.5 : 2.5)
+                if apre != meseAperto { toccoSelezione() }
+                vai(meseAperto: apre)
+            }
+    }
+
+    private var paginaSettimane: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 0) {
+                ForEach(Self.settimane, id: \.self) { l in
+                    HStack(spacing: 0) {
+                        ForEach(0..<7, id: \.self) { i in cella(Tempo.piuGiorni(l, i), fuori: 0) }
+                    }
+                    .containerRelativeFrame(.horizontal)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollIndicators(.hidden)
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $settimana)
+        .onScrollPhaseChange { _, fase in
+            if fase == .interacting { conDito = true }
+            guard fase == .idle, conDito else { return }
+            conDito = false
+            guard let s = settimana, s != Tempo.lunediDi(scelto) else { return }
+            // Stesso giorno della settimana, come nel Calendario di Apple
+            let giorno = (0..<7).first { Tempo.piuGiorni(Tempo.lunediDi(scelto), $0) == scelto } ?? 0
+            toccoSelezione()
+            scegli(Tempo.piuGiorni(s, giorno))
+        }
+        .padding(.leading, margine)
+    }
+
+    private var paginaMesi: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 0) {
+                ForEach(Self.mesi, id: \.self) { m in
+                    grigliaMese(m, attenua: 1).containerRelativeFrame(.horizontal)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollIndicators(.hidden)
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $mese)
+        .onScrollPhaseChange { _, fase in
+            if fase == .interacting { conDito = true }
+            guard fase == .idle, conDito else { return }
+            conDito = false
+            guard let m = mese, m != primo(scelto) else { return }
+            toccoSelezione()
+            scegli(m == primo(Tempo.oggi()) ? Tempo.oggi() : m)
+        }
+    }
+
+    private func grigliaMese(_ m: String, attenua: Double) -> some View {
+        let inizio = Tempo.lunediDi(m)
+        let nome = String(m.prefix(7))
+        return VStack(spacing: 0) {
+            ForEach(0..<6, id: \.self) { r in
+                HStack(spacing: 0) {
+                    ForEach(0..<7, id: \.self) { c in
+                        let g = Tempo.piuGiorni(inizio, r * 7 + c)
+                        cella(g, fuori: g.hasPrefix(nome) ? 0 : attenua)
+                    }
+                }
+            }
+        }
+    }
+
+    private func cella(_ g: String, fuori: Double) -> some View {
+        let (_, _, n) = Tempo.parti(g)
+        let oggi = g == Tempo.oggi()
+        let sua = g == scelto
+        return VStack(spacing: 2) {
+            Text("\(n)")
+                .font(.system(size: 17, weight: sua || oggi ? .semibold : .regular))
+                .monospacedDigit()
+                .foregroundStyle(sua ? (oggi ? Color.white : Color.sfondoLife) : oggi ? Color.rossoCalendario : Color.primary)
+                .frame(width: 32, height: 32)
+                .background(sua ? (oggi ? Color.rossoCalendario : Color.primary) : Color.clear, in: Circle())
+            HStack(spacing: 3) {
+                ForEach(Array(colori(g).enumerated()), id: \.offset) { _, c in
+                    Circle().fill(c).frame(width: 4.5, height: 4.5)
+                }
+            }
+            .frame(height: 5)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: Self.riga)
+        .opacity(1 - fuori * 0.65)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            tocco()
+            scegli(g)
+        }
+        .accessibilityElement()
+        .accessibilityLabel(Tempo.etichetta(g))
+        .accessibilityAddTraits(sua ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// Fino a tre pallini, un colore per calendario: di cosa è fatto il giorno, non quanto è pieno.
+    private func colori(_ g: String) -> [Color] {
+        let d = stato.giorno(g)
+        var visti: [String] = []
+        for c in d.interi.map({ $0.task == nil ? $0.colore ?? "" : "task" }) + d.blocchi.map({ b in b.evento.map { stato.colore($0) ?? "" } ?? "task" }) where !visti.contains(c) {
+            visti.append(c)
+        }
+        return visti.prefix(3).map { $0 == "task" ? Color.accentoLife : TintaEvento.di($0.isEmpty ? nil : $0).linea }
     }
 }
 
@@ -653,9 +644,7 @@ private struct GrigliaGiorni: View {
             let larghezzaGiorni = geo.size.width - margineOreCalendario
             let colonna = larghezzaGiorni / CGFloat(quanti)
             VStack(spacing: 0) {
-                if quanti == 1 {
-                    StrisciaSettimana(visibile: $visibile)
-                } else {
+                if quanti == 3 {
                     TestataGiorni(giorni: Self.giorni, indice: Self.indice, colonna: colonna, quanti: quanti, visibile: $visibile, scorrimento: scorrimento)
                 }
                 RigaIntera(giorni: Self.giorni, indice: Self.indice, colonna: colonna, quanti: quanti, visibile: visibile, scorrimento: scorrimento, apriEvento: apriEvento, apriTask: apriTask)
@@ -676,6 +665,7 @@ private struct GrigliaGiorni: View {
                 .background(AgganciaDito(giorni: Self.giorni, colonna: colonna, quanti: quanti, scorrimento: scorrimento, visibile: $visibile))
             }
             .scrollIndicators(.hidden)
+            .contentMargins(.bottom, altezzaBarraLife + 46, for: .scrollContent)
             .simultaneousGesture(
                 MagnifyGesture()
                     .onChanged { v in
@@ -1524,72 +1514,6 @@ private struct BloccoTaskVista: View {
 
 // MARK: - Sopra la griglia
 
-/// Vista giorno: la settimana in alto, che scorre, come in Calendario di Apple.
-private struct StrisciaSettimana: View {
-    @Binding var visibile: String?
-    @State private var settimana: String?
-
-    private static let settimane: [String] = {
-        let primo = Tempo.lunediDi(Tempo.piuGiorni(Tempo.oggi(), -7 * 60))
-        return (0..<120).map { Tempo.piuGiorni(primo, $0 * 7) }
-    }()
-
-    var body: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 0) {
-                ForEach(Self.settimane, id: \.self) { lunedi in
-                    HStack(spacing: 0) {
-                        ForEach(0..<7, id: \.self) { i in
-                            cella(Tempo.piuGiorni(lunedi, i))
-                        }
-                    }
-                    .containerRelativeFrame(.horizontal)
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollIndicators(.hidden)
-        .scrollTargetBehavior(.paging)
-        .scrollPosition(id: $settimana)
-        .frame(height: 62)
-        .onAppear { settimana = Tempo.lunediDi(visibile ?? Tempo.oggi()) }
-        .onChange(of: visibile) { _, v in
-            guard let v else { return }
-            let l = Tempo.lunediDi(v)
-            if l != settimana { withAnimation(.snappy) { settimana = l } }
-        }
-    }
-
-    private func cella(_ g: String) -> some View {
-        let (_, _, n) = Tempo.parti(g)
-        let oggi = g == Tempo.oggi()
-        let scelto = g == visibile
-        let dati = StatoCalendario.s.giorno(g)
-        return Button {
-            tocco()
-            withAnimation(.snappy) { visibile = g }
-        } label: {
-            VStack(spacing: 3) {
-                Text(Tempo.settimanaBreve[Tempo.giornoSettimana(g)].prefix(1).uppercased())
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.secondarioLife)
-                Text("\(n)")
-                    .font(.system(size: 17, weight: scelto || oggi ? .semibold : .regular))
-                    .monospacedDigit()
-                    .foregroundStyle(scelto ? (oggi ? Color.white : Color.sfondoLife) : oggi ? Color.rossoCalendario : Color.primary)
-                    .frame(width: 32, height: 32)
-                    .background(scelto ? (oggi ? Color.rossoCalendario : Color.primary) : Color.clear, in: Circle())
-                Circle()
-                    .fill(dati.haQualcosa && !scelto ? Color.secondarioLife : Color.clear)
-                    .frame(width: 4, height: 4)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 /// Più giorni: i numeri seguono la griglia mentre scorre.
 private struct TestataGiorni: View {
     let giorni: [String]
@@ -1733,221 +1657,7 @@ private struct RigaIntera: View {
     }
 }
 
-// MARK: - Mese compatto/espandibile per lo Split-Pane
-
-private struct GrigliaMeseSplit: View {
-    @Binding var visibile: String?
-    @Binding var scelto: String
-    let altezza: CGFloat
-    let selezionaGiorno: (String) -> Void
-    let apriGiorno: (String) -> Void
-
-    @State private var mese: String?
-
-    private static let mesi: [String] = {
-        let (y, m, _) = Tempo.parti(Tempo.oggi())
-        let primo = Tempo.piuMesi(Tempo.ymd(y, m, 1), -36)
-        return (0..<72).map { Tempo.piuMesi(primo, $0) }
-    }()
-
-    private var hIntestazione: CGFloat { 24 }
-
-    var body: some View {
-        let hCorpo = max(68, altezza - hIntestazione)
-        let fracMese = min(1, max(0, (altezza - 110) / 55))
-
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                ForEach(["L", "M", "M", "G", "V", "S", "D"].indices, id: \.self) { i in
-                    Text(["L", "M", "M", "G", "V", "S", "D"][i])
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(i >= 5 ? Color.terziarioLife : Color.secondarioLife)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            .frame(height: hIntestazione)
-
-            ZStack(alignment: .top) {
-                ScrollView(.horizontal) {
-                    LazyHStack(spacing: 0) {
-                        ForEach(Self.mesi, id: \.self) { m in
-                            grigliaMese(m, altezza: hCorpo)
-                                .containerRelativeFrame(.horizontal)
-                        }
-                    }
-                    .scrollTargetLayout()
-                }
-                .scrollIndicators(.hidden)
-                .scrollTargetBehavior(.paging)
-                .scrollPosition(id: $mese)
-                .opacity(fracMese)
-                .allowsHitTesting(fracMese > 0.3)
-
-                strisciaSettimana
-                    .opacity(1 - fracMese)
-                    .allowsHitTesting(fracMese <= 0.3)
-            }
-            .frame(height: hCorpo, alignment: .top)
-            .clipped()
-        }
-        .onAppear {
-            let (y, m, _) = Tempo.parti(scelto)
-            let primo = Tempo.ymd(y, m, 1)
-            mese = primo
-            if visibile == nil { visibile = primo }
-        }
-        .onChange(of: mese) { _, v in
-            guard let v else { return }
-            visibile = v
-            let (y, m, _) = Tempo.parti(v)
-            let (ys, ms, _) = Tempo.parti(Tempo.oggi())
-            if !scelto.hasPrefix(String(v.prefix(7))) {
-                let nuovoScelto = (y == ys && m == ms) ? Tempo.oggi() : v
-                selezionaGiorno(nuovoScelto)
-            }
-        }
-        .onChange(of: scelto) { _, g in
-            let (y, m, _) = Tempo.parti(g)
-            let primo = Tempo.ymd(y, m, 1)
-            if mese != primo { mese = primo }
-        }
-    }
-
-    private var strisciaSettimana: some View {
-        let lunedi = Tempo.lunediDi(scelto)
-        return HStack(spacing: 0) {
-            ForEach(0..<7, id: \.self) { i in
-                let g = Tempo.piuGiorni(lunedi, i)
-                cellaGiorno(g, mese: Tempo.parti(scelto).1, hCella: 66, compatta: true)
-            }
-        }
-        .padding(.horizontal, 4)
-        .frame(height: 68)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 28)
-                .onEnded { g in
-                    guard abs(g.translation.width) > abs(g.translation.height) else { return }
-                    let passo = g.translation.width < -36 ? 7 : g.translation.width > 36 ? -7 : 0
-                    guard passo != 0 else { return }
-                    toccoSelezione()
-                    withAnimation(.snappy(duration: 0.25)) {
-                        let nuovo = Tempo.piuGiorni(scelto, passo)
-                        selezionaGiorno(nuovo)
-                    }
-                }
-        )
-    }
-
-    private func grigliaMese(_ primo: String, altezza: CGFloat) -> some View {
-        let (_, m, _) = Tempo.parti(primo)
-        let inizio = Tempo.lunediDi(primo)
-        let hCella = max(38, altezza / 6)
-        return VStack(spacing: 0) {
-            ForEach(0..<6, id: \.self) { r in
-                HStack(spacing: 0) {
-                    ForEach(0..<7, id: \.self) { c in
-                        cellaGiorno(Tempo.piuGiorni(inizio, r * 7 + c), mese: m, hCella: hCella, compatta: false)
-                    }
-                }
-                .frame(height: hCella)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(Color.lineaLife.opacity(0.28)).frame(height: 0.5)
-                }
-            }
-        }
-        .padding(.horizontal, 2)
-    }
-
-    private func cellaGiorno(_ g: String, mese m: Int, hCella: CGFloat, compatta: Bool) -> some View {
-        let (_, mg, n) = Tempo.parti(g)
-        let oggi = g == Tempo.oggi()
-        let selezionato = g == scelto
-        let d = StatoCalendario.s.giorno(g)
-        let voci = vociChip(d)
-        let mostraChip = !compatta && hCella >= 68
-        let maxChip = mostraChip ? max(1, min(4, Int((hCella - 34) / 16))) : 0
-
-        return VStack(spacing: 2) {
-            Text("\(n)")
-                .font(.system(size: compatta ? 15 : 13, weight: oggi || selezionato ? .bold : .regular))
-                .monospacedDigit()
-                .foregroundStyle(oggi ? Color.white : selezionato ? Color.rossoCalendario : (compatta || mg == m) ? Color.primary : Color.terziarioLife)
-                .frame(width: compatta ? 32 : 24, height: compatta ? 32 : 24)
-                .background(
-                    Circle().fill(oggi ? Color.rossoCalendario : selezionato ? Color.rossoCalendario.opacity(0.16) : Color.clear)
-                )
-            if !mostraChip {
-                if !voci.isEmpty {
-                    HStack(spacing: 3) {
-                        ForEach(0..<min(3, voci.count), id: \.self) { i in
-                            Circle()
-                                .fill(voci[i].task ? Color.accentoLife : TintaEvento.di(voci[i].colore).linea)
-                                .frame(width: 4.5, height: 4.5)
-                        }
-                    }
-                    .opacity((compatta || mg == m) ? 1 : 0.4)
-                }
-            } else {
-                ForEach(0..<min(maxChip, voci.count), id: \.self) { i in
-                    chip(voci[i].titolo, voci[i].colore, task: voci[i].task, attenuato: mg != m)
-                }
-                if voci.count > maxChip {
-                    Text("+\(voci.count - maxChip)")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(Color.secondarioLife)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.top, 3)
-        .padding(.horizontal, 1.5)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            apriGiorno(g)
-        }
-        .onTapGesture {
-            toccoSelezione()
-            withAnimation(.snappy(duration: 0.2)) {
-                selezionaGiorno(g)
-            }
-        }
-    }
-
-    private struct VoceChip {
-        let titolo: String
-        let colore: String?
-        let task: Bool
-    }
-
-    private func vociChip(_ d: StatoCalendario.Giorno) -> [VoceChip] {
-        var out: [VoceChip] = d.interi.map { VoceChip(titolo: $0.titolo, colore: $0.colore, task: $0.task != nil) }
-        for b in d.blocchi {
-            if let e = b.evento {
-                out.append(VoceChip(titolo: Lezione.di(e)?.materia ?? e.summary.t, colore: StatoCalendario.s.colore(e), task: false))
-            } else if let t = b.task {
-                out.append(VoceChip(titolo: t.title.t, colore: nil, task: true))
-            }
-        }
-        return out
-    }
-
-    private func chip(_ t: String, _ c: String?, task: Bool, attenuato: Bool) -> some View {
-        let tinta = TintaEvento.di(c)
-        return Text(t)
-            .font(.system(size: 9, weight: .semibold))
-            .lineLimit(1)
-            .padding(.horizontal, 3)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 13)
-            .foregroundStyle(task ? Color.accentoLife : tinta.testo)
-            .background(task ? Color.accentoLife.opacity(0.14) : tinta.fondo, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
-            .opacity(attenuato ? 0.45 : 1)
-    }
-}
-
-// MARK: - Agenda cronologica continua (Equatable per drag a 120Hz senza flicker)
+// MARK: - Agenda: i giorni in fila sotto il mese (Equatable: mentre si tira il pannello non si ridisegna)
 
 private struct AgendaCalendario: View, Equatable {
     let scelto: String
@@ -1955,7 +1665,6 @@ private struct AgendaCalendario: View, Equatable {
     let versioneDati: Int
     let versioneTraining: Int
     let oraMin: Int
-    let mostraTastoGiornata: Bool
     let selezionaGiorno: (String) -> Void
     let apriGiorno: (String) -> Void
     let apriEvento: (J) -> Void
@@ -1968,7 +1677,6 @@ private struct AgendaCalendario: View, Equatable {
             && lhs.versioneDati == rhs.versioneDati
             && lhs.versioneTraining == rhs.versioneTraining
             && lhs.oraMin == rhs.oraMin
-            && lhs.mostraTastoGiornata == rhs.mostraTastoGiornata
     }
 
     var body: some View {
@@ -1998,8 +1706,8 @@ private struct AgendaCalendario: View, Equatable {
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.top, 8)
-                .padding(.bottom, 32)
+                .padding(.top, 12)
+                .padding(.bottom, altezzaBarraLife + 60)
             }
             .scrollIndicators(.hidden)
             .onChange(of: targetScroll) { _, g in
@@ -2020,9 +1728,8 @@ private struct AgendaCalendario: View, Equatable {
         let eOggi = g == oggi
         let eDomani = g == domani
         let (_, m, num) = Tempo.parti(g)
-        let nomeSett = Tempo.settimanaLunga[Tempo.giornoSettimana(g)].uppercased()
-        let etichettaData = "\(num) \(Tempo.mesiBrevi[max(0, m - 1)].uppercased())"
-        let totale = d.eventi.count + d.tasks.count
+        let nomeSett = Tempo.settimanaLunga[Tempo.giornoSettimana(g)].maiuscola
+        let etichettaData = "\(num) \(Tempo.mesiLunghi[max(0, m - 1)].lowercased())"
         let ordinati = d.eventi.sorted { a, b in
             if a.all_day.vero != b.all_day.vero { return a.all_day.vero }
             return a.start_at.t < b.start_at.t
@@ -2033,45 +1740,28 @@ private struct AgendaCalendario: View, Equatable {
                 Button {
                     selezionaGiorno(g)
                 } label: {
-                    HStack(spacing: 8) {
-                        if eOggi {
-                            Text("OGGI")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(Color.rossoCalendario, in: Capsule())
-                        } else if eDomani {
-                            Text("DOMANI")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(Color.primary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(Color.primary.opacity(0.10), in: Capsule())
-                        }
-                        Text(eOggi || eDomani ? "\(nomeSett) \(etichettaData)" : "\(nomeSett) · \(etichettaData)")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(g == scelto ? Color.primary : Color.secondarioLife)
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Text(eOggi ? "Oggi" : eDomani ? "Domani" : nomeSett)
+                            .font(.headline)
+                            .foregroundStyle(eOggi ? Color.rossoCalendario : Color.primary)
+                        Text(eOggi || eDomani ? "\(nomeSett.lowercased()) \(etichettaData)" : etichettaData)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.secondarioLife)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
                 Spacer()
-                if g == scelto && mostraTastoGiornata {
+                if g == scelto {
                     Button {
                         apriGiorno(g)
                     } label: {
-                        Text("Giornata")
-                            .font(.caption2.weight(.semibold))
+                        Text("Vedi le ore")
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(Color.rossoCalendario)
                     }
                     .buttonStyle(StilePremuto())
-                } else if totale > 0 {
-                    Text("\(totale)")
-                        .font(.caption2.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.terziarioLife)
                 }
             }
             .padding(.horizontal, 4)
@@ -2196,23 +1886,13 @@ private struct AgendaCalendario: View, Equatable {
                 }
                 Spacer(minLength: 4)
                 if inCorso {
-                    HStack(spacing: 4) {
-                        Circle().fill(Color.rossoCalendario).frame(width: 6, height: 6)
-                        Text("Adesso")
-                    }
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(Color.rossoCalendario)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.rossoCalendario.opacity(0.14), in: Capsule())
+                    Text("adesso")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.rossoCalendario)
                 } else if let fra = fraMinuti {
-                    Text("Tra \(fra)m")
-                        .font(.caption2.weight(.semibold))
+                    Text("fra \(fra) min")
+                        .font(.footnote.weight(.semibold))
                         .monospacedDigit()
-                        .foregroundStyle(Color(hex: "#FF9500"))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color(hex: "#FF9500").opacity(0.14), in: Capsule())
                 }
             }
             .padding(.horizontal, 12)

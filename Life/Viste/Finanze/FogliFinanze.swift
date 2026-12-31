@@ -155,86 +155,124 @@ struct FoglioDettaglio: View {
 
 // MARK: In arrivo
 
+/// Un pagamento in arrivo (o un'entrata): basso, una cifra, un tasto. Il resto sta nei tre puntini.
 struct FoglioArrivo: View {
     let voce: J
     @State private var testo = ""
+    @State private var altezza: CGFloat = 380
+    @FocusState private var scrive: Bool
     @Environment(\.dismiss) private var chiudi
 
     private var imp: Int { centesimi(testo) ?? 0 }
 
+    private var sotto: String {
+        let fra = voce.fra.int ?? 0
+        let quando = fra == 0 ? "Oggi" : fra == 1 ? "Domani" : fra == -1 ? "Scaduto ieri" : fra < 0 ? "Scaduto \(abs(fra)) giorni fa" : dataUmana(voce.quando.t).maiuscola
+        if voce.entrata.vero { return "\(quando), entrata attesa" }
+        return "\(quando), \(voce.origine.t == "previsto" ? "una volta sola" : etichettaCadenza(voce).lowercased())"
+    }
+
     var body: some View {
         let oggi = Logica.s.chiama("ui.oggiISO")
-        let fra = voce.fra.int ?? 0
-        let quando = fra == 0 ? "oggi" : fra == 1 ? "domani" : fra < 0 ? "\(abs(fra)) giorni fa" : "fra \(fra) giorni"
-        let umana = dataUmana(voce.quando.t)
-        let sotto = "\(umana.maiuscola)\(umana.lowercased() == quando ? "" : " · \(quando)")"
+        let entra = voce.entrata.vero
         var pagata = voce
         pagata["importo"] = .n(imp > 0 ? imp : voce.importo.int ?? 0)
-        let cop = voce.entrata.vero ? J.null : fin("calcolo.coperturaDi", pagata)
-        return NavigationStack {
-            Form {
-                Section {
-                    VStack(spacing: 4) {
-                        cifraGrande((voce.entrata.vero ? "+" : "") + euro(voce.importo), colore: voce.entrata.vero ? verdeEntrata : nil)
-                        Text(sotto).font(.footnote).foregroundStyle(Color.secondarioLife)
-                    }
-                    .frame(maxWidth: .infinity)
+        let cop = entra ? J.null : fin("calcolo.coperturaDi", pagata)
+        let colore = entra ? verdeEntrata : accentoFinanze
+        return VStack(spacing: 0) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(voce.nome.t).font(.title2.weight(.bold)).lineLimit(2)
+                    Text(sotto).font(.subheadline).foregroundStyle((voce.fra.int ?? 0) < 0 ? Color.pericoloLife : Color.secondarioLife)
                 }
-                .listRowBackground(Color.clear)
-                if voce.entrata.vero {
-                    Section {
-                        LabeledContent("Entra su", value: nomePocket(voce.pocket.str))
-                        LabeledContent("Tipo", value: "Entrata attesa")
-                        if voce.nota.vero { LabeledContent("Nota", value: voce.nota.t) }
+                Spacer(minLength: 12)
+                Menu {
+                    Button(role: .destructive) { elimina() } label: {
+                        Label(entra ? "Non arriverà: elimina" : voce.origine.t == "previsto" ? "Non ci sarà: elimina" : "Elimina il ricorrente", systemImage: "trash")
                     }
-                    Section {
-                        CampoEuro(etichetta: "Arrivati", testo: $testo)
-                    } footer: {
-                        Text("Già scritto quello atteso. Correggilo se è arrivata un'altra cifra.")
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.secondarioLife)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Altre azioni")
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                TextField("0,00", text: $testo)
+                    .keyboardType(.decimalPad)
+                    .focused($scrive)
+                    .font(.system(size: 54, weight: .bold))
+                    .monospacedDigit()
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.6)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .onChange(of: testo) { _, v in
+                        let p = pulisciImporto(v)
+                        if p != v { testo = p }
                     }
-                    Section {
-                        Button("È arrivato") { arrivato(oggi) }.fontWeight(.semibold)
-                        Button("Era già registrato, non aggiungere niente") { giaPagata() }
-                        BottoneElimina(testo: "Non arriverà: elimina") { elimina() }
-                    } footer: {
-                        Text("Registra l'entrata di oggi su \(nomePocket(voce.pocket.str)), che sale da subito, e toglie la voce da «In arrivo».")
-                    }
+                Text("€").font(.system(size: 30, weight: .semibold)).foregroundStyle(Color.secondarioLife)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture { scrive = true }
+            .padding(.top, 18)
+
+            Group {
+                if entra {
+                    Text("Entra su \(nomePocket(voce.pocket.str))").foregroundStyle(Color.secondarioLife)
+                } else if cop.coperto.vero {
+                    let resta = cop.saldo.d - Double(imp)
+                    Text("Da \(nomePocket(cop.pocket.str)), dopo restano \(euro(resta))").foregroundStyle(Color.secondarioLife)
                 } else {
-                    Section {
-                        LabeledContent("Esce da", value: nomePocket(voce.pocket.str))
-                        LabeledContent("Tipo", value: voce.origine.t == "previsto" ? "Una tantum" : etichettaCadenza(voce))
-                        if voce.cat.vero { LabeledContent("Categoria", value: fin("dati.categoriaPerId", voce.cat).nome.str ?? voce.cat.t) }
-                        if voce.stimato.vero { LabeledContent("Importo", value: "stimato") }
-                        if voce.nota.vero { LabeledContent("Nota", value: voce.nota.t) }
-                    }
-                    Section {
-                        HStack(spacing: 10) {
-                            Image(systemName: cop.coperto.vero ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").font(.title2).foregroundStyle(cop.coperto.vero ? Color.successoLife : Color.pericoloLife)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(cop.coperto.vero ? "I soldi ci sono" : "Mancano \(euro(cop.manca, tondo: true))").font(.subheadline.weight(.semibold))
-                                Text("\(nomePocket(cop.pocket.str)): \(euro(cop.saldo)) disponibili").font(.caption).foregroundStyle(Color.secondarioLife)
-                            }
-                        }
-                    }
-                    Section {
-                        CampoEuro(etichetta: "Pagato", testo: $testo)
-                    } footer: {
-                        Text("Già scritto quello previsto. Correggilo se la cifra vera è un'altra.")
-                    }
-                    Section {
-                        Button("Paga") { paga(oggi) }.fontWeight(.semibold)
-                        Button("Era già pagata, non registrare niente") { giaPagata() }
-                        BottoneElimina(testo: voce.origine.t == "previsto" ? "Non ci sarà: elimina" : "Elimina il ricorrente") { elimina() }
-                    } footer: {
-                        Text("«Paga» registra il movimento di oggi. \(voce.origine.t == "previsto" ? "Il pagamento previsto non torna più." : "Il ricorrente resta, e riparte dalla prossima scadenza.")")
-                    }
+                    Text("Su \(nomePocket(cop.pocket.str)) mancano \(euro(cop.manca))").foregroundStyle(Color.pericoloLife)
                 }
             }
-            .fondoLife()
-            .navigationTitle(voce.nome.t)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Chiudi") { chiudi() } } }
+            .font(.subheadline)
+            .monospacedDigit()
+            .multilineTextAlignment(.center)
+            .padding(.top, 2)
+
+            Button {
+                if entra { arrivato(oggi) } else { paga(oggi) }
+            } label: {
+                Text(entra ? "È arrivato" : "Paga \(euro(Double(imp)))")
+                    .font(.headline)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .foregroundStyle(.black.opacity(0.88))
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .background(colore, in: Capsule())
+            }
+            .buttonStyle(StilePremuto())
+            .disabled(imp <= 0)
+            .opacity(imp > 0 ? 1 : 0.45)
+            .padding(.top, 26)
+
+            Button {
+                tocco()
+                giaPagata()
+            } label: {
+                Text(entra ? "Già registrato, segnalo soltanto" : "Già pagata, segnala soltanto")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.secondarioLife)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
         }
+        .padding(.horizontal, 22)
+        .padding(.top, 26)
+        .padding(.bottom, 6)
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { altezza = $0 }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .presentationDetents([.height(altezza)])
+        .presentationDragIndicator(.visible)
         .onAppear { if testo.isEmpty { testo = testoDa(voce.importo.d) } }
     }
 

@@ -69,30 +69,14 @@ struct Modulo: Identifiable, Hashable {
     static func di(_ id: String) -> Modulo? { ([todo, calendario] + elenco + [vassoio]).first { $0.id == id } }
 }
 
-/// Il fondo di ogni pagina: grafite con due sfumature radiali GPU-leggere (zero blur live a 120Hz).
+/// Il fondo di ogni pagina: grafite piena. Il colore sta nelle cose, non dietro (la Home ha il suo cielo).
 struct SfondoLife: View {
     var colore: Color = .accentoLife
-    @Environment(\.colorScheme) private var schema
 
     var body: some View {
-        let scuro = schema == .dark
-        ZStack {
-            Color.sfondoLife
-            RadialGradient(
-                colors: [colore.opacity(scuro ? 0.18 : 0.11), .clear],
-                center: UnitPoint(x: 0.18, y: 0.06),
-                startRadius: 0,
-                endRadius: 340
-            )
-            RadialGradient(
-                colors: [Color(hex: "#3A4C78").opacity(scuro ? 0.28 : 0.11), .clear],
-                center: UnitPoint(x: 0.86, y: 0.24),
-                startRadius: 0,
-                endRadius: 360
-            )
-        }
-        .ignoresSafeArea()
-        .accessibilityHidden(true)
+        Color.sfondoLife
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
     }
 }
 
@@ -101,40 +85,17 @@ private struct SuperficieVetro: ViewModifier {
     @Environment(\.colorScheme) private var schema
 
     func body(content: Content) -> some View {
-        let scuro = schema == .dark
         let forma = RoundedRectangle(cornerRadius: raggio, style: .continuous)
         return content
-            .background {
-                forma.fill(Color.cartaLife.opacity(scuro ? 0.80 : 0.94))
-                    .overlay(
-                        LinearGradient(
-                            colors: [Color.white.opacity(scuro ? 0.06 : 0.35), .clear],
-                            startPoint: .top,
-                            endPoint: .center
-                        )
-                        .clipShape(forma)
-                    )
-            }
-            .overlay(
-                forma.strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(scuro ? 0.14 : 0.65),
-                            Color.white.opacity(scuro ? 0.03 : 0.10),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.75
-                )
-            )
+            .background { forma.fill(Color.cartaLife) }
+            .overlay(forma.strokeBorder(Color.white.opacity(schema == .dark ? 0.055 : 0.5), lineWidth: 0.75))
             .contentShape(forma)
     }
 }
 
 extension View {
-    /// Superficie in stile vetro fumé ottimizzata per 120Hz (zero shader backdrop live nello scroll).
-    func vetroLife(_ raggio: CGFloat = 24) -> some View {
+    /// La superficie delle carte: piena e quieta. Il vetro vero sta solo sui comandi.
+    func vetroLife(_ raggio: CGFloat = 22) -> some View {
         modifier(SuperficieVetro(raggio: raggio))
     }
 

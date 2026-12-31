@@ -89,10 +89,8 @@ struct VistaAbitudini: View {
             }
         }
         .refreshable { Logica.s.sincronizza() }
+        .toolbarTitleDisplayMode(.inlineLarge)
         .navigationTitle(scheda == "progressi" ? "Progressi" : scheda == "altro" ? "Altro" : "Abitudini")
-        .toolbar {
-            Button { modifica = AbitudineDaModificare(idAbitudine: nil) } label: { Image(systemName: "plus") }
-        }
         .sheet(item: $dettaglio) { d in
             DettaglioAbitudine(id: d.id) { id in
                 dettaglio = nil
@@ -192,7 +190,7 @@ struct VistaAbitudini: View {
             }
         }
         .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(pieno ? Color.successoLife.opacity(0.45) : .clear, lineWidth: 1)
         )
         .animation(.snappy(duration: 0.3), value: pieno)
@@ -318,7 +316,7 @@ struct VistaAbitudini: View {
                 }
             }
         }
-        .background(fatta ? colore.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background(fatta ? colore.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .vetroLife()
         .opacity(spenta ? 0.55 : saltata ? 0.6 : 1)
         .contextMenu {

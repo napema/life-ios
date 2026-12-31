@@ -1,14 +1,13 @@
 import SwiftUI
 
-/// Da dove arrivano i tocchi su widget e notifiche: decide quale mini-app aprire e su cosa.
+/// Dove sei in Life: la Home o un modulo, e su quale pagina. Da qui passano anche widget e notifiche.
 final class Instradatore: ObservableObject {
     static let s = Instradatore()
 
     struct Apertura: Identifiable, Equatable {
         let modulo: Modulo
-        var sorgente = ""
-        var id: String { modulo.id }
-        var idZoom: String { "\(sorgente).\(modulo.id)" }
+        /// Nuovo a ogni apertura: il modulo riparte sempre dalla sua pagina principale.
+        let id = UUID()
     }
     struct LinkEvento: Identifiable, Equatable {
         let id: String
@@ -18,20 +17,50 @@ final class Instradatore: ObservableObject {
         let id: String
     }
 
-    @Published var aperta: Apertura?
+    @Published private(set) var aperta: Apertura?
+    /// La pagina del modulo aperto (per il Calendario è il suo modo di vista).
+    @Published private(set) var pagina = ""
     @Published var task: LinkTask?
     @Published var evento: LinkEvento?
     @Published var nuovoTask = false
+    @Published var piu: FoglioPiu?
     @Published var movimento: String?
-    /// La scheda con cui si apre la prossima mini-app.
+    /// Dove finisce il task del «+»: la lista che stai guardando.
+    var contestoTask: [String: J] = [:]
+    var contestoNuovo: [String: J] = [:]
+    /// La scheda con cui si apre il prossimo modulo, se non la prima.
     var schedaIniziale: String?
-    func apri(_ m: Modulo, da sorgente: String = "") {
+
+    /// Apre un modulo dalla sua pagina principale. Se è già aperto resta dov'è.
+    func apri(_ m: Modulo) {
         if Modulo.inPerf.contains(m.id) {
             ApriPerf.modulo(m.id)
             return
         }
-        if aperta?.modulo != m { aperta = Apertura(modulo: m, sorgente: sorgente) }
+        guard aperta?.modulo != m else { return }
+        let partenza = schedaIniziale ?? m.pagine.first?.id ?? ""
+        schedaIniziale = nil
+        if m == .calendario {
+            StatoCalendario.s.ancora = nil
+            Preferenze.s.modoCalendario = partenza
+        }
+        contestoTask = [:]
+        pagina = partenza
+        aperta = Apertura(modulo: m)
     }
+
+    func vai(_ p: String) {
+        if aperta?.modulo == .calendario { Preferenze.s.modoCalendario = p }
+        pagina = p
+    }
+
+    /// Il Calendario fermo su un giorno.
+    func apriGiorno(_ g: String) {
+        apri(.calendario)
+        StatoCalendario.s.ancora = g
+    }
+
+    func chiudi() { aperta = nil }
 
     func apri(url: URL) {
         guard url.scheme == "life" else { return }
@@ -43,14 +72,14 @@ final class Instradatore: ObservableObject {
         // così chiudendo il foglio resti dentro l'app invece di tornare alla Home di Life.
         case "nuovo-task":
             apri(.todo)
+            contestoNuovo = [:]
             nuovoTask = true
         case "task":
             apri(.todo)
             if let id = parti.first { task = LinkTask(id: id) }
         case "evento":
             let giorno = parti.count > 1 ? parti[1] : Tempo.oggi()
-            StatoCalendario.s.ancora = giorno
-            apri(.calendario)
+            apriGiorno(giorno)
             if let id = parti.first { evento = LinkEvento(id: id, giorno: giorno) }
         case "finanze":
             if let m = Modulo.di("finanze") { apri(m) }
@@ -93,211 +122,53 @@ struct EventoDaLink: View {
     }
 }
 
-/// Le schede di ogni mini-app: la barra in basso è la sua, non quella di Life.
-private struct SchedaApp: Identifiable {
-    let id: String
-    let titolo: String
-    let icona: String
-}
-
-/// Una schermata della mini-app: ha la sua navigazione e il ritorno a Life.
-private struct Schermata<Contenuto: View>: View {
-    let chiudi: () -> Void
-    @ViewBuilder var contenuto: () -> Contenuto
-    var body: some View {
-        NavigationStack {
-            contenuto()
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            tocco()
-                            chiudi()
-                        } label: {
-                            Image(systemName: "chevron.left")
-                        }
-                        .accessibilityLabel("Torna a Life")
-                    }
-                }
-        }
-    }
-}
-
-/// Ogni modulo è un'app dentro Life: si apre a tutto schermo, con la sua barra e il suo colore.
+/// Un modulo: le sue pagine restano vive finché è aperto, e alla prossima apertura si riparte da capo.
 struct MiniApp: View {
     let modulo: Modulo
-    @Environment(\.dismiss) private var esci
     @ObservedObject private var instradatore = Instradatore.s
-    @ObservedObject private var fogli = Fogli.s
     @ObservedObject private var preferenze = Preferenze.s
-    @State private var scheda: String
-    @State private var editorEvento: NuovoEventoBersaglio?
-
-    init(modulo: Modulo) {
-        self.modulo = modulo
-        let iniziale = Instradatore.s.schedaIniziale
-        Instradatore.s.schedaIniziale = nil
-        _scheda = State(initialValue: iniziale ?? MiniApp.schede(modulo.id).first?.id ?? "")
-    }
-
-    private static func schede(_ id: String) -> [SchedaApp] {
-        let altro = SchedaApp(id: "altro", titolo: "Altro", icona: "slider.horizontal.3")
-        switch id {
-        case "vassoio":
-            return [SchedaApp(id: "vassoio", titolo: "Vassoio", icona: "tray.and.arrow.down.fill")]
-        case "todo":
-            return [
-                SchedaApp(id: "oggi", titolo: "Oggi", icona: "star.fill"),
-                SchedaApp(id: "programmate", titolo: "Programmate", icona: "calendar.badge.clock"),
-                SchedaApp(id: "liste", titolo: "Liste", icona: "list.bullet"),
-            ]
-        case "finanze":
-            return [
-                SchedaApp(id: "home", titolo: "Riepilogo", icona: "eurosign.circle"),
-                SchedaApp(id: "movimenti", titolo: "Movimenti", icona: "list.bullet.rectangle"),
-                SchedaApp(id: "analisi", titolo: "Analisi", icona: "chart.bar.fill"),
-                altro,
-            ]
-        case "abitudini":
-            return [
-                SchedaApp(id: "oggi", titolo: "Oggi", icona: "checkmark.circle"),
-                SchedaApp(id: "progressi", titolo: "Progressi", icona: "chart.line.uptrend.xyaxis"),
-                altro,
-            ]
-        case "sezione":
-            return [
-                SchedaApp(id: "quadro", titolo: "Quadro", icona: "person.3.fill"),
-                SchedaApp(id: "giornata", titolo: "Giornata", icona: "clock"),
-                SchedaApp(id: "messaggio", titolo: "Messaggio", icona: "paperplane"),
-                SchedaApp(id: "appunti", titolo: "Appunti", icona: "note.text"),
-                altro,
-            ]
-        case "rank":
-            return [
-                SchedaApp(id: "quadro", titolo: "Quadro", icona: "graduationcap.fill"),
-                SchedaApp(id: "voti", titolo: "Voti", icona: "list.bullet.rectangle"),
-                SchedaApp(id: "andamento", titolo: "Andamento", icona: "chart.line.uptrend.xyaxis"),
-                altro,
-            ]
-        default:
-            return []
-        }
-    }
+    @State private var viste: Set<String> = []
 
     var body: some View {
-        Group {
+        ZStack {
+            Color.sfondoLife.ignoresSafeArea()
             switch modulo.id {
-            case "calendario": calendario
-            default: schedeApp
+            case "todo": VistaTodo()
+            case "calendario":
+                NavigationStack { VistaCalendario(modo: preferenze.modoCalendario == "agenda" ? "month" : preferenze.modoCalendario) }
+            case "vassoio":
+                NavigationStack { VistaVassoio().spazioBarra() }
+            default:
+                ForEach(modulo.pagine) { p in
+                    let sua = p.id == instradatore.pagina
+                    if sua || viste.contains(p.id) {
+                        NavigationStack { contenuto(p.id).spazioBarra() }
+                            .opacity(sua ? 1 : 0)
+                            .allowsHitTesting(sua)
+                            .accessibilityHidden(!sua)
+                            .zIndex(sua ? 1 : 0)
+                    }
+                }
             }
         }
         .tint(Color(hex: modulo.colore))
-        .modifier(StratoAvvisi())
-        // I fogli dei collegamenti (widget, notifiche) valgono in ogni mini-app: anche Uscita/Entrata
-        .sheet(item: $fogli.aperto) { f in FoglioFinanzeVista(foglio: f) }
-        .onReceive(instradatore.$movimento) { tipo in
-            guard let tipo else { return }
-            instradatore.movimento = nil
-            fogli.apri(.movimento(nil, tipo, nil))
-        }
-        .sheet(item: $instradatore.task) { t in SchedaTask(idTask: t.id) }
-        .sheet(isPresented: $instradatore.nuovoTask) { NuovoTask(contesto: [:]) }
-        .sheet(item: $instradatore.evento) { link in
-            EventoDaLink(link: link) { id in
-                instradatore.evento = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { editorEvento = NuovoEventoBersaglio(idEvento: id) }
-            }
-            .presentationDetents([.medium, .large])
-        }
-        .sheet(item: $editorEvento) { b in EditorEvento(bersaglio: b) }
-    }
-
-    private var schedeApp: some View {
-        TabView(selection: $scheda) {
-            ForEach(MiniApp.schede(modulo.id)) { s in
-                Tab(s.titolo, systemImage: s.icona, value: s.id) {
-                    Schermata(chiudi: { esci() }) { contenuto(s.id) }
-                }
-            }
-        }
-        .tabBarMinimizeBehavior(.onScrollDown)
+        .onChange(of: instradatore.pagina, initial: true) { _, p in viste.insert(p) }
         // la carta del ciclo e il consiglio del Riepilogo portano all'Analisi
         .onReceive(NotificationCenter.default.publisher(for: .finanzeVaiAnalisi)) { _ in
-            if modulo.id == "finanze" { scheda = "analisi" }
+            guard modulo.id == "finanze" else { return }
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) { instradatore.vai("analisi") }
         }
     }
 
     @ViewBuilder
     private func contenuto(_ s: String) -> some View {
         switch modulo.id {
-        case "todo":
-            switch s {
-            case "programmate": VistaProgrammate()
-            case "liste": VistaListe()
-            default: VistaOggi()
-            }
-        case "finanze":
-            VistaFinanze(scheda: s)
-                .safeAreaBar(edge: .bottom) {
-                    if s != "altro" { BarraGestiFinanze() }
-                }
+        case "finanze": VistaFinanze(scheda: s)
         case "abitudini": VistaAbitudini(scheda: s)
-        case "vassoio": VistaVassoio()
         case "sezione": VistaSezione(scheda: s)
         case "rank": VistaRank(scheda: s)
         default: EmptyView()
         }
-    }
-
-    /// Calendario: vista unica a tutto schermo (il cambio Mese / Giorno / 3 giorni / Settimana sta nella barra in alto).
-    private var calendario: some View {
-        let modoAttivo = preferenze.modoCalendario == "agenda" ? "month" : preferenze.modoCalendario
-        return Schermata(chiudi: { esci() }) {
-            VistaCalendario(modo: modoAttivo)
-        }
-    }
-}
-
-/// I gesti di tutti i giorni di Finanze, sopra la barra delle schede: uscita rossa, entrata verde,
-/// il resto dietro i tre puntini. Sta nella vista e non nell'accessorio della TabView, dove i tocchi
-/// sul menu andavano persi.
-struct BarraGestiFinanze: View {
-    @ObservedObject private var fogli = Fogli.s
-
-    private func gesto(_ titolo: String, _ icona: String, _ colore: Color, _ tipo: String) -> some View {
-        Button {
-            tocco()
-            fogli.apri(.movimento(nil, tipo, nil))
-        } label: {
-            Label(titolo, systemImage: icona)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(colore)
-                .frame(maxWidth: .infinity, minHeight: 50)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    var body: some View {
-        HStack(spacing: 0) {
-            gesto("Uscita", "minus", .pericoloLife, "out")
-            gesto("Entrata", "plus", .successoLife, "in")
-            Menu {
-                Button { fogli.apri(.previsto) } label: { Label("Pagamento previsto", systemImage: "calendar") }
-                Button { fogli.apri(.lista) } label: { Label("Lista d'attesa", systemImage: "clock") }
-                Button { fogli.apri(.movimento(nil, "giro", nil)) } label: { Label("Giroconto, rimborso, reso, ricarica", systemImage: "arrow.left.arrow.right") }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Color.primary)
-                    .frame(width: 56, height: 50)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Altre azioni")
-        }
-        .padding(.horizontal, 6)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
     }
 }
 
@@ -352,82 +223,11 @@ struct StratoAvvisi: ViewModifier {
                     .frame(height: 46)
                     .glassEffect(.regular, in: .capsule)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 70)
+                    .padding(.bottom, altezzaBarraLife + 8)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .animation(.spring(duration: 0.3), value: annulla.etichetta)
-    }
-}
-
-// MARK: - La scheda «App»
-
-/// Tutte le mini-app, ognuna col suo stato di oggi.
-struct GrigliaApp: View {
-    let zoom: Namespace.ID
-    @ObservedObject private var archivio = Archivio.s
-    @ObservedObject private var logica = Logica.s
-
-    private func stato(_ m: Modulo, _ carte: J, _ oggi: String) -> String {
-        switch m.id {
-        case "todo":
-            let n = Azioni.tasks.filter { Azioni.inOggi($0, oggi) }.count
-            return n == 0 ? "Tutto fatto" : "\(n) da fare"
-        case "calendario":
-            let (da, a) = Tempo.intervallo(oggi)
-            let ora = Tempo.iso(Date())
-            guard let e = Azioni.eventi(da: da, a: a).first(where: { !$0.all_day.vero && $0.end_at.t > ora }) else { return "Niente più oggi" }
-            return "\(Tempo.oraRoma(e.start_at.str) ?? "") \(e.summary.t)"
-        default:
-            let c = carte[m.id]
-            return c.oggiPuoi.str ?? c.valore.str ?? ""
-        }
-    }
-
-    var body: some View {
-        let _ = archivio.versione
-        let _ = logica.versione
-        let carte = logica.chiama("home.oggi")
-        let oggi = Tempo.oggi()
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(Modulo.app) { m in
-                    Button {
-                        tocco()
-                        Instradatore.s.apri(m, da: "griglia")
-                    } label: {
-                        VStack(alignment: .leading, spacing: 0) {
-                            HStack(alignment: .top) {
-                                IconaApp(modulo: m, lato: 48)
-                                Spacer(minLength: 4)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Color.terziarioLife)
-                                    .padding(.top, 4)
-                            }
-                            Spacer(minLength: 8)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(m.nome).font(.headline).foregroundStyle(Color.primary).lineLimit(1)
-                                Text(stato(m, carte, oggi).isEmpty ? " " : stato(m, carte, oggi)).font(.footnote).foregroundStyle(Color.secondarioLife).lineLimit(1)
-                            }
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, minHeight: 122, maxHeight: 122, alignment: .topLeading)
-                        .vetroLife()
-                        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    }
-                    .buttonStyle(StilePremuto())
-                    .matchedTransitionSource(id: "griglia.\(m.id)", in: zoom)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 30)
-        }
-        .background { SfondoLife() }
-        .navigationTitle("App")
-        .toolbarTitleDisplayMode(.inlineLarge)
-        .toolbar { BottoneImpostazioni() }
     }
 }
 
@@ -443,19 +243,12 @@ struct IconaApp: View {
     }
 }
 
-struct BottoneImpostazioni: ToolbarContent {
-    var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            NavigationLink { VistaImpostazioni() } label: { Image(systemName: "gearshape") }
-                .accessibilityLabel("Impostazioni")
-        }
-    }
-}
-
 // MARK: - La ricerca di tutta Life
 
 struct VistaCerca: View {
     @State private var testo = ""
+    @Environment(\.dismiss) private var chiudi
+    @State private var cercando = true
     @ObservedObject private var archivio = Archivio.s
 
     var body: some View {
@@ -469,7 +262,7 @@ struct VistaCerca: View {
             if !app.isEmpty {
                 Section("App") {
                     ForEach(app) { m in
-                        Button { Instradatore.s.apri(m) } label: {
+                        Button { esciE { Instradatore.s.apri(m) } } label: {
                             HStack(spacing: 12) {
                                 IconaApp(modulo: m, lato: 32)
                                 Text(m.nome).foregroundStyle(Color.primary)
@@ -481,7 +274,7 @@ struct VistaCerca: View {
             if !task.isEmpty {
                 Section("To do") {
                     ForEach(Array(task), id: \.id) { t in
-                        Button { Instradatore.s.apri(url: LinkLife.task(t.id.str)) } label: {
+                        Button { esciE { Instradatore.s.apri(url: LinkLife.task(t.id.str)) } } label: {
                             riga("checkmark.square.fill", "#34C759", t.title.t, Azioni.giorno(t))
                         }
                     }
@@ -492,8 +285,10 @@ struct VistaCerca: View {
                     ForEach(eventi, id: \.self) { e in
                         Button {
                             let giorno = Tempo.dataRoma(Tempo.data(e.start_at.t) ?? Date())
-                            Instradatore.s.apri(.calendario)
-                            Instradatore.s.evento = Instradatore.LinkEvento(id: e.id.t, giorno: giorno)
+                            esciE {
+                                Instradatore.s.apriGiorno(giorno)
+                                Instradatore.s.evento = Instradatore.LinkEvento(id: e.id.t, giorno: giorno)
+                            }
                         } label: {
                             riga("calendar", "#FF453A", e.summary.t, Tempo.data(e.start_at.t).map { Tempo.dataRoma($0) })
                         }
@@ -503,7 +298,7 @@ struct VistaCerca: View {
             if !movimenti.isEmpty {
                 Section("Finanze") {
                     ForEach(movimenti, id: \.self) { m in
-                        Button { Modulo.di("finanze").map { Instradatore.s.apri($0) } } label: {
+                        Button { esciE { Modulo.di("finanze").map { Instradatore.s.apri($0) } } } label: {
                             riga("eurosign.circle.fill", "#FF9500", m.nota.t, "\(m.data.t) · \(euro(m.imp))")
                         }
                     }
@@ -515,8 +310,22 @@ struct VistaCerca: View {
         }
         .fondoLife()
         .navigationTitle("Cerca")
-        .toolbarTitleDisplayMode(.inlineLarge)
-        .searchable(text: $testo, prompt: "Task, eventi, movimenti, app")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Chiudi") { chiudi() } }
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink { VistaImpostazioni() } label: { Image(systemName: "gearshape") }
+                    .accessibilityLabel("Impostazioni")
+            }
+        }
+        .searchable(text: $testo, isPresented: $cercando, placement: .navigationBarDrawer(displayMode: .always), prompt: "Task, eventi, movimenti, app")
+    }
+
+    /// Prima si chiude il foglio, poi si va: due fogli insieme non si aprono.
+    private func esciE(_ fai: @escaping () -> Void) {
+        tocco()
+        chiudi()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: fai)
     }
 
     private func riga(_ icona: String, _ colore: String, _ titolo: String, _ sotto: String?) -> some View {

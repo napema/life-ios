@@ -3,12 +3,18 @@
 name: Compila Life (Intel Veloce)
 on:
   workflow_dispatch:
+    inputs:
+      prove:
+        description: "Schermate e prove col dito nel simulatore"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
   compila-intel:
+    if: github.ref == 'refs/heads/main'
     runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
@@ -98,3 +104,73 @@ jobs:
           else
             gh release create ultima Life.ipa Life-senza-widget.ipa sorgente.json --title "Life (build $NUMERO)" --notes "Compilata da GitHub (Intel)."
           fi
+
+  # Le schermate del simulatore: anche da un ramo, senza pubblicare niente
+  simulatore:
+    if: inputs.prove
+    runs-on: macos-15-intel
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Seleziona Xcode 26 e strumenti
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE/Contents/Developer"; fi
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Compila per il simulatore
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project Life.xcodeproj -scheme Life -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim ONLY_ACTIVE_ARCH=NO ARCHS=x86_64 \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
+            2>&1 | tee build-sim.log | { grep -E "error:|BUILD|\*\*" || true; }
+
+      - name: Elenco degli errori
+        if: failure()
+        run: grep -E "error:" build-sim.log | sort -u | head -200 || true
+
+      - name: Schermate
+        run: |
+          SIM=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k in sorted(d, reverse=True) if 'iOS-26' in k for x in d[k] if 'iPhone' in x['name'] and 'Pro' in x['name']))")
+          echo "SIM=$SIM" >> "$GITHUB_ENV"
+          xcrun simctl boot "$SIM"
+          xcrun simctl bootstatus "$SIM" -b
+          xcrun simctl ui "$SIM" appearance dark
+          xcrun simctl install "$SIM" build-sim/Build/Products/Debug-iphonesimulator/Life.app
+          mkdir -p screenshot
+          for vista in oggi cerca todo todo:liste todo:programmate todo:entrata calendario calendario:three calendario:week calendario:month finanze finanze:movimenti finanze:analisi finanze:altro abitudini abitudini:progressi abitudini:altro rank rank:voti rank:andamento rank:altro vassoio impostazioni; do
+            xcrun simctl terminate "$SIM" it.life.app 2>/dev/null || true
+            SIMCTL_CHILD_LIFE_DEMO=$vista xcrun simctl launch "$SIM" it.life.app
+            sleep 9
+            xcrun simctl io "$SIM" screenshot "screenshot/${vista/:/-}.png"
+          done
+
+      - name: Prove col dito
+        continue-on-error: true
+        timeout-minutes: 35
+        run: |
+          rm -rf /tmp/life-prove
+          set -o pipefail
+          STATO=0
+          xcodebuild test-without-building -project Life.xcodeproj -scheme Life -configuration Debug -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath build-sim \
+            2>&1 | tee prove.log | { grep -E "error:|Test Case|Executed|TEST" || true; } || STATO=$?
+          mkdir -p screenshot/dito
+          cp /tmp/life-prove/*.png screenshot/dito/ || true
+          exit $STATO
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: risultati
+          path: |
+            screenshot
+            build-sim.log
+            prove.log
+          if-no-files-found: ignore

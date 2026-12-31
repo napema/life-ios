@@ -4,6 +4,7 @@ import SwiftUI
 struct GruppoTask: Identifiable {
     var id: String
     var titolo: String? = nil
+    var icona: String? = nil
     var coloreTitolo: Color? = nil
     var grande: String? = nil // il numero del giorno in Programmate
     var tasks: [J]
@@ -21,7 +22,7 @@ struct OpzioniRiga {
 /// La casella tonda: la spunta scatta con anello e feedback tattile, poi la riga esce.
 struct Casella: View {
     let task: J
-    var lato: CGFloat = 22
+    var lato: CGFloat = 20
     @State private var inCorso = false
     @State private var impulso = false
     @State private var lavoro: DispatchWorkItem?
@@ -115,13 +116,8 @@ struct RigaTask: View {
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if (task.priority.int ?? 4) < 4 && !completato {
-                        Circle()
-                            .fill((task.priority.int ?? 4) == 1 ? Color(hex: "#FF453A") : (task.priority.int ?? 4) == 2 ? Color(hex: "#FF9F0A") : Color.accentoLife)
-                            .frame(width: 7, height: 7)
-                    }
                     Text(task.title.t.isEmpty ? "Nuovo task" : task.title.t)
-                        .font(.body.weight(.medium))
+                        .font(.body)
                         .strikethrough(completato)
                         .foregroundStyle(task.title.t.isEmpty ? Color.terziarioLife : completato ? Color.secondarioLife : Color.primary)
                         .lineLimit(2)
@@ -225,23 +221,31 @@ struct ListaTask: View {
     var opzioni = OpzioniRiga()
     var vuoto: String? = nil
     var iconaVuoto = "tray"
+    /// Quale lista è: dà titolo, icona e colore alla testata.
+    var luogo: LuogoTodo? = nil
+    var titolo: String? = nil
     var contestoNuovo: [String: J]? = nil
     var testata: AnyView? = nil
     var coda: AnyView? = nil
     @State private var aperto: TaskAperto?
     @State private var scegliQuando: TaskAperto?
     @State private var scegliProgetto: TaskAperto?
-    @State private var nuovo = false
+    /// Il task aperto sul posto: gli altri si fanno da parte finché non lo richiudi.
+    @State private var espanso: String?
+
+    private var nome: String { titolo ?? luogo?.titolo ?? "" }
 
     var body: some View {
         let tuttiVuoti = gruppi.allSatisfy { $0.tasks.isEmpty && $0.eventi.isEmpty }
-        return ZStack(alignment: .bottomTrailing) {
+        Group {
             List {
+                if !nome.isEmpty { testataPagina }
                 if let testata {
                     testata
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+                        .listRowInsets(EdgeInsets(top: 0, leading: 6, bottom: 6, trailing: 6))
+                        .opacity(espanso == nil ? 1 : 0.35)
                 }
                 if tuttiVuoti, let vuoto {
                     VStack(spacing: 10) {
@@ -258,65 +262,110 @@ struct ListaTask: View {
                     .listRowSeparator(.hidden)
                 }
                 ForEach(gruppi) { g in
-                    if !g.tasks.isEmpty || !g.eventi.isEmpty || g.titolo != nil || g.grande != nil {
-                        Section {
-                            ForEach(g.eventi, id: \.self) { e in
-                                RigaEventoLista(evento: e)
-                                    .listRowBackground(Color.cartaLife.opacity(0.84))
-                            }
-                            ForEach(g.tasks, id: \.id) { t in
-                                riga(t)
-                                    .listRowBackground(Color.cartaLife.opacity(0.84))
-                            }
-                        } header: {
-                            testataGruppo(g)
-                        }
-                    }
+                    if !g.tasks.isEmpty || !g.eventi.isEmpty || g.titolo != nil || g.grande != nil { sezione(g) }
                 }
                 if let coda {
                     coda
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 16, trailing: 16))
+                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 6))
+                        .opacity(espanso == nil ? 1 : 0.35)
                 }
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(.compact)
+            .environment(\.defaultMinListRowHeight, 30)
+            .contentMargins(.top, 0, for: .scrollContent)
             .scrollContentBackground(.hidden)
-            .background { SfondoLife(colore: .successoLife) }
+            // Un tocco fuori richiude il task aperto
+            .background { Color.sfondoLife.ignoresSafeArea().onTapGesture { chiudiEspanso() } }
+            .scrollDismissesKeyboard(.interactively)
             .refreshable { await Archivio.s.sincronizza() }
-
-            if contestoNuovo != nil {
-                Button {
-                    tocco()
-                    nuovo = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 56, height: 56)
-                        .contentShape(Circle())
-                        .glassEffect(.regular.tint(Color.accentoLife).interactive(), in: .circle)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Nuovo task")
-                .padding(.trailing, 18)
-                .padding(.bottom, 16)
-            }
         }
+        .spazioBarra()
+        .navigationTitle(nome)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) } }
+        .onAppear { Instradatore.s.contestoTask = contestoNuovo ?? [:] }
         .sheet(item: $aperto) { a in SchedaTask(idTask: a.task.id.t) }
         .sheet(item: $scegliQuando) { a in SceltaQuando(task: a.task) }
         .sheet(item: $scegliProgetto) { a in SceltaProgetto(task: a.task) }
-        .sheet(isPresented: $nuovo) { NuovoTask(contesto: contestoNuovo ?? [:]) }
+    }
+
+    private func sezione(_ g: GruppoTask) -> some View {
+        Section {
+            ForEach(g.eventi, id: \.self) { e in
+                RigaEventoLista(evento: e)
+                    .listRowInsets(EdgeInsets(top: 1, leading: 13, bottom: 1, trailing: 6))
+                    .listRowBackground(Color.clear)
+                    .opacity(espanso == nil ? 1 : 0.35)
+            }
+            ForEach(g.tasks, id: \.id) { t in rigaOScheda(t) }
+        } header: {
+            testataGruppo(g).opacity(espanso == nil ? 1 : 0.35)
+        }
+    }
+
+    @ViewBuilder
+    private func rigaOScheda(_ t: J) -> some View {
+        if espanso == t.id.t {
+            TaskSulPosto(
+                idTask: t.id.t,
+                tutto: { aperto = TaskAperto(task: t) },
+                quando: { scegliQuando = TaskAperto(task: t) },
+                lista: { scegliProgetto = TaskAperto(task: t) },
+                chiudi: chiudiEspanso
+            )
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 8, leading: -8, bottom: 8, trailing: -8))
+        } else {
+            riga(t)
+                .listRowBackground(Color.clear)
+                .opacity(espanso == nil ? 1 : 0.35)
+        }
+    }
+
+    private func chiudiEspanso() {
+        guard espanso != nil else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        withAnimation(.snappy(duration: 0.28)) { espanso = nil }
+    }
+
+    /// Icona e nome della lista, grandi, dentro la pagina: scorrono via con lei.
+    private var testataPagina: some View {
+        HStack(spacing: 12) {
+            if let luogo {
+                if case .progetto(let id) = luogo, let p = Archivio.s.riga("projects", id) {
+                    IconaProgetto(progetto: p, tasks: Azioni.tasks, misura: 26)
+                } else {
+                    Image(systemName: luogo.icona).font(.system(size: 24, weight: .semibold)).foregroundStyle(luogo.colore)
+                }
+            }
+            Text(nome).font(.system(size: 28, weight: .bold)).lineLimit(2)
+            Spacer(minLength: 0)
+        }
+        .padding(.bottom, 6)
+        .opacity(espanso == nil ? 1 : 0.35)
+        .contentShape(Rectangle())
+        .onTapGesture { chiudiEspanso() }
+        .rigaNuda()
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder
     private func testataGruppo(_ g: GruppoTask) -> some View {
         if let grande = g.grande {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(grande).font(.title2.bold()).monospacedDigit().foregroundStyle(Color.primary)
-                if let t = g.titolo { Text(t).font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondarioLife) }
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(grande).font(.system(size: 26, weight: .bold)).monospacedDigit().foregroundStyle(Color.primary)
+                VStack(alignment: .leading, spacing: 6) {
+                    Rectangle().fill(Color.lineaLife.opacity(0.6)).frame(height: 0.5)
+                    if let t = g.titolo { Text(t).font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondarioLife) }
+                }
             }
+            .textCase(nil)
+            .padding(.leading, -12)
         } else if let h = g.intestazione {
             Menu {
                 Button("Rinomina") { rinominaIntestazione(h) }
@@ -326,7 +375,16 @@ struct ListaTask: View {
                 Text(h.title.t).font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentoLife)
             }
         } else if let t = g.titolo {
-            Text(t).font(.subheadline.weight(.semibold)).foregroundStyle(g.coloreTitolo ?? Color.secondarioLife)
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 7) {
+                    if let i = g.icona { Image(systemName: i).font(.footnote.weight(.semibold)).foregroundStyle(Color(hex: "#8E9BFF")) }
+                    Text(t).font(.headline).foregroundStyle(g.coloreTitolo ?? Color.primary)
+                }
+                Rectangle().fill(Color.lineaLife.opacity(0.6)).frame(height: 0.5)
+            }
+            .textCase(nil)
+            .padding(.leading, -12)
+            .padding(.top, 6)
         }
     }
 
@@ -341,9 +399,16 @@ struct ListaTask: View {
         let sera = t.evening.vero
         return RigaTask(task: t, opzioni: opzioni)
             .contentShape(Rectangle())
-            .onTapGesture { aperto = TaskAperto(task: t) }
-            .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 14))
-            .listRowSeparatorTint(Color.white.opacity(0.08))
+            .onTapGesture {
+                if espanso != nil {
+                    chiudiEspanso()
+                } else {
+                    toccoSelezione()
+                    withAnimation(.snappy(duration: 0.3)) { espanso = t.id.t }
+                }
+            }
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 6))
+            .listRowSeparator(.hidden)
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                 Button {
                     if fatto { tocco() } else { toccoSuccesso() }
@@ -392,6 +457,167 @@ struct ListaTask: View {
                 Button { Azioni.duplica(t) } label: { Label("Duplica", systemImage: "plus.square.on.square") }
                 Button(role: .destructive) { Azioni.elimina(t) } label: { Label("Elimina", systemImage: "trash") }
             }
+    }
+}
+
+/// Il task aperto dentro la lista: titolo, note, checklist e, in fondo, quando e il resto.
+/// Tutto quello che c'è in più (ripeti, promemoria, tag) sta nella scheda intera, dietro i tre puntini.
+struct TaskSulPosto: View {
+    let idTask: String
+    let tutto: () -> Void
+    let quando: () -> Void
+    let lista: () -> Void
+    let chiudi: () -> Void
+    @ObservedObject private var archivio = Archivio.s
+    @State private var titolo = ""
+    @State private var note = ""
+    @State private var caricato = false
+    @State private var scadenza = false
+    private enum Campo: Hashable { case titolo, note, voce(String) }
+    @FocusState private var fuoco: Campo?
+
+    private var task: J { archivio.riga("tasks", idTask) ?? .null }
+
+    var body: some View {
+        let _ = archivio.versione
+        let voci = task.checklist.list
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 8) {
+                Casella(task: task)
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Nuovo task", text: $titolo, axis: .vertical)
+                        .font(.body.weight(.medium))
+                        .focused($fuoco, equals: .titolo)
+                        .onChange(of: titolo) { _, v in
+                            guard v.contains("\n") else { return }
+                            titolo = v.replacingOccurrences(of: "\n", with: "")
+                            chiudi()
+                        }
+                    TextField("Note", text: $note, axis: .vertical)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.secondarioLife)
+                        .lineLimit(1...12)
+                        .focused($fuoco, equals: .note)
+                }
+                .padding(.top, 6)
+            }
+            if !voci.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(voci, id: \.id) { v in
+                        Divider()
+                        HStack(spacing: 10) {
+                            Button { segna(v) } label: {
+                                Image(systemName: v.done.vero ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 17))
+                                    .foregroundStyle(v.done.vero ? Color.accentoLife : Color.terziarioLife)
+                                    .frame(width: 26, height: 36)
+                                    .contentShape(Rectangle())
+                            }
+                            TextField("Elemento", text: Binding(get: { v.title.t }, set: { rinomina(v, $0) }))
+                                .font(.subheadline)
+                                .strikethrough(v.done.vero)
+                                .foregroundStyle(v.done.vero ? Color.secondarioLife : Color.primary)
+                                .focused($fuoco, equals: .voce(v.id.t))
+                                .submitLabel(.next)
+                                .onSubmit(aggiungiVoce)
+                        }
+                    }
+                }
+                .padding(.leading, 42)
+            }
+            HStack(spacing: 2) {
+                Button {
+                    tocco()
+                    quando()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: segnoQuando.icona).foregroundStyle(segnoQuando.colore)
+                        Text(segnoQuando.testo)
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 10)
+                    .frame(height: 34)
+                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                Spacer(minLength: 4)
+                azione("folder", "Sposta in una lista") { lista() }
+                azione("checklist", "Checklist") { aggiungiVoce() }
+                azione(task.deadline.vero ? "flag.fill" : "flag", "Scadenza", task.deadline.vero ? .rosaLife : .secondarioLife) { scadenza = true }
+                azione("ellipsis", "Tutte le opzioni") {
+                    salva()
+                    tutto()
+                }
+            }
+            .padding(.leading, 6)
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 8)
+        .padding(.trailing, 10)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .background(Color.cartaLife, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
+        .sheet(isPresented: $scadenza) { SceltaScadenza(task: task) }
+        .onAppear {
+            guard !caricato else { return }
+            caricato = true
+            titolo = task.title.t
+            note = task.notes.t
+        }
+        .onChange(of: fuoco) { _, _ in salva() }
+        .onDisappear(perform: salva)
+    }
+
+    private var segnoQuando: (icona: String, colore: Color, testo: String) {
+        if task.someday.vero { return ("archivebox.fill", LuogoTodo.unGiorno.colore, "Un giorno") }
+        guard let d = Azioni.giorno(task) else { return ("calendar", .secondarioLife, "Quando") }
+        let ora = Azioni.ora(task).map { ", \($0)" } ?? ""
+        if d == Tempo.oggi() { return task.evening.vero ? ("moon.fill", Color(hex: "#8E9BFF"), "Questa sera" + ora) : ("star.fill", LuogoTodo.oggi.colore, "Oggi" + ora) }
+        return ("calendar", LuogoTodo.programmate.colore, Tempo.etichetta(d).maiuscola + ora)
+    }
+
+    private func azione(_ icona: String, _ nome: String, _ colore: Color = .secondarioLife, _ fai: @escaping () -> Void) -> some View {
+        Button {
+            tocco()
+            fai()
+        } label: {
+            Image(systemName: icona)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(colore)
+                .frame(width: 40, height: 40)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(nome)
+    }
+
+    private func aggiungiVoce() {
+        let id = Azioni.nuovoId()
+        Azioni.aggiorna(idTask, ["checklist": .arr(task.checklist.list + [["id": .str(id), "title": "", "done": false]])])
+        DispatchQueue.main.async { fuoco = .voce(id) }
+    }
+
+    private func cambia(_ v: J, _ fai: (inout J) -> Void) {
+        Azioni.aggiorna(idTask, ["checklist": .arr(task.checklist.list.map { x in
+            guard x.id == v.id else { return x }
+            var c = x
+            fai(&c)
+            return c
+        })])
+    }
+
+    private func segna(_ v: J) {
+        tocco()
+        cambia(v) { $0["done"] = .bool(!v.done.vero) }
+    }
+
+    private func rinomina(_ v: J, _ testo: String) { cambia(v) { $0["title"] = .str(testo) } }
+
+    private func salva() {
+        guard caricato, !task.isNull else { return }
+        let t = titolo.trimmingCharacters(in: .whitespacesAndNewlines)
+        let n: J = note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .str(note)
+        if t != task.title.t || n != task.notes { Azioni.aggiorna(idTask, ["title": .str(t), "notes": n]) }
     }
 }
 

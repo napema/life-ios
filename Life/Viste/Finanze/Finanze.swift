@@ -201,9 +201,10 @@ struct VistaFinanze: View {
             }
         }
         .refreshable { Logica.s.sincronizza() }
+        .toolbarTitleDisplayMode(.inlineLarge)
         .navigationTitle(scheda == "movimenti" ? "Movimenti" : scheda == "analisi" ? "Analisi" : scheda == "altro" ? "Altro" : "Finanze")
         .toolbar {
-            Button { fogli.apri(.pocket) } label: { Image(systemName: "wallet.pass") }
+            Button { fogli.apri(.pocket) } label: { Image(systemName: "wallet.pass") }.accessibilityLabel("Saldi")
         }
         .onAppear {
             if !Self.migrato {
@@ -566,7 +567,7 @@ struct ListaMovimenti: View {
                         .background(accentoFinanze.opacity(0.14), in: Circle())
                     Text("Nessun movimento")
                         .font(.headline)
-                    Text("Con Uscita o Entrata qui in basso ne registri uno.")
+                    Text("Col + qui in basso ne registri uno.")
                         .font(.subheadline)
                         .foregroundStyle(Color.secondarioLife)
                         .multilineTextAlignment(.center)

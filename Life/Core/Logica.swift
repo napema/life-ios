@@ -1,5 +1,6 @@
 import Foundation
 import JavaScriptCore
+import Observation
 import UIKit
 
 /// La logica di Life (finanze, abitudini, training, mobilità, pasti, parser dei task) è la stessa
@@ -133,11 +134,17 @@ final class Misure {
     }
 }
 
-final class Logica: ObservableObject {
+final class Logica: ObservableObject, Observable {
     static let s = Logica()
 
     /// Cresce quando un dato dei moduli cambia: chi lo osserva si ridisegna.
-    @Published private(set) var versione = 0
+    @Published private(set) var versione = 0 {
+        didSet { registro.withMutation(of: self, keyPath: \.versione) {} }
+    }
+    /// Chi legge dalla logica mentre si disegna viene ridisegnato da solo quando i dati cambiano.
+    /// Prima serviva dichiarare `@ObservedObject` in ogni vista: dove mancava (il Riepilogo e i
+    /// Movimenti di Finanze) un ricorrente pagato restava in lista finché non uscivi e rientravi.
+    private let registro = ObservationRegistrar()
 
     struct Avviso: Identifiable, Equatable {
         let id = UUID()
@@ -296,6 +303,9 @@ final class Logica: ObservableObject {
 
     @discardableResult
     func chiama(_ percorso: String, argomenti: [J]) -> J {
+        // Un identificativo nuovo non cambia nessun dato
+        if percorso == "ui.nuovoId" { return esegui(percorso, argomenti) }
+        registro.access(self, keyPath: \.versione)
         guard Logica.eLettura(percorso) else {
             let r = esegui(percorso, argomenti)
             dimenticaSubito()
@@ -359,6 +369,9 @@ final class Logica: ObservableObject {
         var lettura = scritture.firstMatch(in: ultimo, range: NSRange(ultimo.startIndex..., in: ultimo)) == nil
         if percorso.contains(".importa.") || percorso.contains(".revolut.") || percorso.contains(".hevy.") || percorso.contains(".garmin.") { lettura = false }
         if percorso.contains(".ponte."), ultimo != "getState" { lettura = false }
+        // I conti di Finanze non scrivono mai: «spostaCiclo» sembrava una scrittura e a ogni disegno
+        // di Movimenti e Analisi buttava via tutto e faceva ridisegnare da capo, senza fine.
+        if percorso.hasPrefix("finanze.calcolo.") { lettura = true }
         gia[percorso] = lettura
         return lettura
     }

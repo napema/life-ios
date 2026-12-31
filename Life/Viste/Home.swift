@@ -1,21 +1,24 @@
 import SwiftUI
 
 /// Home: quello che serve a colpo d'occhio, ogni volta che si apre Life.
-/// 1. Adesso: la cosa che conta a quest'ora, scritta da Claude mettendo insieme corpo e giornata.
+/// 1. Il cielo di quest'ora, la cosa che conta adesso e la giornata sulla curva del sole.
 /// 2. Da fare: impegni, sedute, task e abitudini in un elenco solo.
 /// 3. Come sei messo: corpo, soldi, prove e domani, quattro riquadri.
 struct Home: View {
+    @Binding var cerca: Bool
+    @Binding var impostazioni: Bool
     @ObservedObject private var archivio = Archivio.s
     @ObservedObject private var statoArchivio = StatoArchivio.s
     @ObservedObject private var logica = Logica.s
     @ObservedObject private var perf = StatoPerf.s
     @ObservedObject private var rete = Rete.s
+    /// Non è osservato qui: mentre il dito trascina il sole si ridisegnano solo il cielo e la testa.
+    @State private var orologio = OraHome()
     @State private var ora = Date()
     @State private var taskAperto: TaskAperto?
     @State private var tutto = false
-    @State private var impostazioni = false
 
-    private struct Voce: Identifiable {
+    fileprivate struct Voce: Identifiable {
         let id: String
         /// Minuti dalla mezzanotte; -1 per tutto il giorno.
         let quando: Int
@@ -26,6 +29,7 @@ struct Home: View {
         let colore: Color
         var task: J?
         var inPerf = false
+        var dove = ""
         let apri: () -> Void
     }
 
@@ -45,7 +49,7 @@ struct Home: View {
             id: "e:\(e.id.t)", quando: tutto ? -1 : minuti(inizio), etichetta: tutto ? "oggi" : inizio, fine: tutto ? nil : minuti(fine),
             nome: lezione?.titolo ?? (e.summary.t.isEmpty ? "(senza titolo)" : e.summary.t),
             sotto: [tutto ? "Tutto il giorno" : "fino alle \(fine)", dove].filter { !$0.isEmpty }.joined(separator: ", "),
-            colore: Color.life(sorgenti.first { $0.id == e.subscription_id.t }?.colore)
+            colore: Color.life(sorgenti.first { $0.id == e.subscription_id.t }?.colore), dove: dove
         ) { Instradatore.s.apri(.calendario) }
     }
 
@@ -106,33 +110,49 @@ struct Home: View {
         let tasks = Azioni.tasks.filter { Azioni.inOggi($0, oggi) }.sorted(by: Azioni.ordina)
         let carte = logica.chiama("home.oggi")
         let sedute = logica.chiama("allenamenti.coach.quadroV2", .str(oggi), .n(0)).seduteOggi.list
-        let voci = daFare(eventi: Azioni.eventi(da: da, a: a).filter { $0.seduta_id.isNull }, sorgenti: sorgenti, tasks: tasks, sedute: sedute, oraMin: oraMin)
+        let eventi = Azioni.eventi(da: da, a: a).filter { $0.seduta_id.isNull }
+        let voci = daFare(eventi: eventi, sorgenti: sorgenti, tasks: tasks, sedute: sedute, oraMin: oraMin)
+        let giornata = daFare(eventi: eventi, sorgenti: sorgenti, tasks: [], sedute: sedute, oraMin: -1).filter { $0.quando >= 0 }
         let abitudini = (carte.abitudini.gettoni.isNull ? carte.abitudini.giornata : carte.abitudini.gettoni).list.sorted { ($0.ora.str ?? "99") < ($1.ora.str ?? "99") }
+        let luce = LuceDelGiorno.di(ora)
+        let momento = parole(voci: voci, tasks: tasks, oraMin: oraMin)
+        let meta = destinazione(momento.porta)
 
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
-                avvisoStato
-                adesso(voci: voci, tasks: tasks, oraMin: oraMin)
-                elenco(voci, tasks: tasks, abitudini: abitudini, oraMin: oraMin)
-                Sezione("Come sei messo") { riquadri(carte: carte, oggi: oggi, sorgenti: sorgenti) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 26) {
+                VStack(alignment: .leading, spacing: 18) {
+                    cima(oggi)
+                    TestaHome(orologio: orologio, luce: luce, giornata: giornata, momento: momento, gesto: meta.map { m in (nome: momento.fare.isEmpty ? m.nome : momento.fare, apri: m.apri) })
+                }
+                VStack(alignment: .leading, spacing: 26) {
+                    avvisoStato
+                    elenco(voci, tasks: tasks, abitudini: abitudini, oraMin: oraMin)
+                    Sezione("Come sei messo") { riquadri(carte: carte, oggi: oggi, sorgenti: sorgenti) }
+                }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 40)
+            .padding(.top, 6)
+            .padding(.bottom, 14)
         }
-        .background { SfondoLife() }
-        .navigationTitle(saluto)
-        .navigationSubtitle(dataLunga(oggi))
-        .toolbarTitleDisplayMode(.inlineLarge)
-        .toolbar { BottoneImpostazioni() }
+        .scrollIndicators(.hidden)
+        .spazioBarra()
+        .background(alignment: .top) {
+            ZStack(alignment: .top) {
+                Color.sfondoLife
+                CieloHome(orologio: orologio, luce: luce).frame(height: 500)
+            }
+            .ignoresSafeArea()
+        }
+        .environment(\.colorScheme, .dark)
         .sheet(item: $taskAperto) { a in SchedaTask(idTask: a.task.id.t) }
-        .sheet(isPresented: $impostazioni) { NavigationStack { VistaImpostazioni() } }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) {
             ora = $0
+            orologio.adesso = $0
             Task { await perf.aggiorna() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             ora = Date()
+            orologio.adesso = ora
             Task { await perf.aggiorna() }
         }
         .task { await perf.aggiorna(forza: true) }
@@ -143,13 +163,46 @@ struct Home: View {
         }
     }
 
-    private var saluto: String {
-        switch Tempo.calRoma.component(.hour, from: ora) {
-        case 5..<13: "Buongiorno"
-        case 13..<18: "Buon pomeriggio"
-        case 18..<22: "Buonasera"
-        default: "Buonanotte"
+    /// La data e i due gesti che servono da ovunque: cercare e aggiungere.
+    private func cima(_ oggi: String) -> some View {
+        HStack {
+            Text(dataLunga(oggi)).font(.headline).foregroundStyle(.white.opacity(0.92))
+            Spacer()
+            HStack(spacing: 0) {
+                Button {
+                    tocco()
+                    cerca = true
+                } label: { segno("magnifyingglass") }
+                    .accessibilityLabel("Cerca")
+                Menu {
+                    Button {
+                        Instradatore.s.contestoNuovo = [:]
+                        Instradatore.s.nuovoTask = true
+                    } label: { Label("Task", systemImage: "checkmark.square") }
+                    Button {
+                        let h = min(22, minuti(Tempo.oraRoma(Date())) / 60 + 1)
+                        Instradatore.s.piu = .evento(NuovoEventoBersaglio(giorno: Tempo.oggi(), inizio: String(format: "%02d:00", h), fine: String(format: "%02d:00", h + 1)))
+                    } label: { Label("Evento", systemImage: "calendar") }
+                    Button { Fogli.s.apri(.movimento(nil, "out", nil)) } label: { Label("Uscita", systemImage: "minus") }
+                    Button { Fogli.s.apri(.movimento(nil, "in", nil)) } label: { Label("Entrata", systemImage: "plus") }
+                    Divider()
+                    Button { impostazioni = true } label: { Label("Impostazioni", systemImage: "gearshape") }
+                } label: { segno("plus") }
+                    .menuOrder(.fixed)
+                    .accessibilityLabel("Aggiungi")
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 4)
+            .glassEffect(.regular.interactive(), in: .capsule)
         }
+    }
+
+    private func segno(_ icona: String) -> some View {
+        Image(systemName: icona)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
     }
 
     /// Avviso compatto solo quando la sincronizzazione o il collegamento con Perf non rispondono davvero.
@@ -265,49 +318,6 @@ struct Home: View {
         return .init(titolo: "Niente in sospeso", testo: "Per oggi hai chiuso tutto.", fare: "", porta: "")
     }
 
-    private func adesso(voci: [Voce], tasks: [J], oraMin: Int) -> some View {
-        let p = parole(voci: voci, tasks: tasks, oraMin: oraMin)
-        let suo = perf.momento(ora) != nil
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
-                Image(systemName: suo ? "sparkles" : "clock")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(suo ? Color(hex: "#BF5AF2") : Color.secondarioLife)
-                    .frame(width: 22, height: 22)
-                    .background((suo ? Color(hex: "#BF5AF2") : Color.primary).opacity(suo ? 0.16 : 0.08), in: Circle())
-                Text("Adesso").font(.footnote.weight(.semibold))
-                Spacer()
-            }
-            .foregroundStyle(Color.secondarioLife)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(p.titolo).font(.title2.weight(.semibold)).lineLimit(2)
-                Text(p.testo).font(.subheadline).foregroundStyle(Color.secondarioLife).fixedSize(horizontal: false, vertical: true)
-            }
-            if let meta = destinazione(p.porta) {
-                Button {
-                    tocco()
-                    meta.apri()
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(p.fare.isEmpty ? meta.nome : p.fare).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Image(systemName: "chevron.right").font(.caption.weight(.bold))
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(height: 40)
-                    .background(Color.primary.opacity(0.1), in: Capsule())
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(StilePremuto())
-            } else if !p.fare.isEmpty {
-                Text(p.fare).font(.subheadline.weight(.semibold))
-            }
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .vetroLife(26)
-        .animation(.snappy, value: p)
-    }
-
     private func destinazione(_ porta: String) -> (nome: String, apri: () -> Void)? {
         switch porta {
         case "": nil
@@ -364,32 +374,27 @@ struct Home: View {
         let fraMin = (evidenziaCountdown && !inCorso && v.quando > oraMin) ? (v.quando - oraMin) : nil
         return HStack(spacing: 12) {
             if let t = v.task {
-                Casella(task: t, lato: 22).frame(width: 34)
+                Casella(task: t).frame(width: 34)
             } else {
                 Capsule().fill(v.colore).frame(width: 4, height: 30).frame(width: 34)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(v.nome).font(.subheadline.weight(.medium)).lineLimit(1)
-                if !v.sotto.isEmpty { Text(v.sotto).font(.caption).foregroundStyle(Color.secondarioLife).lineLimit(1) }
+                Text(v.nome).font(.body).lineLimit(1)
+                if !v.sotto.isEmpty { Text(v.sotto).font(.footnote).foregroundStyle(Color.secondarioLife).lineLimit(1) }
             }
             Spacer(minLength: 8)
             if inCorso {
                 Text("Ora")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(Color.pericoloLife)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.pericoloLife.opacity(0.14), in: Capsule())
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(v.colore)
             } else if let fraMin {
-                Text("Tra \(fraMin)m")
-                    .font(.caption2.weight(.semibold))
+                Text("fra \(fraMin) min")
+                    .font(.footnote.weight(.semibold))
                     .monospacedDigit()
-                    .foregroundStyle(Color(hex: "#FF9500"))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color(hex: "#FF9500").opacity(0.14), in: Capsule())
+                    .foregroundStyle(Color.primary)
+            } else {
+                Text(v.etichetta).font(.footnote.weight(.medium)).monospacedDigit().foregroundStyle(Color.secondarioLife)
             }
-            Text(v.etichetta).font(.footnote.weight(.medium)).monospacedDigit().foregroundStyle(Color.secondarioLife)
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 54)
@@ -421,7 +426,6 @@ struct Home: View {
                         .padding(.horizontal, 12)
                         .frame(height: 36)
                         .background(Color.primary.opacity(0.08), in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
                         .contentShape(Capsule())
                     }
                     .buttonStyle(StilePremuto())
@@ -450,14 +454,13 @@ struct Home: View {
         let materia: String = esame?.titolo.str ?? rank.prova.str ?? rank.dettaglio.str ?? ""
         let alle: String = primo.flatMap { Tempo.oraRoma($0.start_at.str) } ?? "Libero"
         let chi: String = primo.map { Lezione.di($0)?.titolo ?? $0.summary.t } ?? "Nessun impegno con un orario"
+        let quota = fin.isNull ? J.null : Logica.s.chiama("finanze.piano.quotaDi", .str(oggi))
+        let usata: Double? = quota.quota.d > 0 ? min(1, max(0, quota.speso.d / quota.quota.d)) : nil
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-            riquadro("Corpo", "heart.fill", "#FF8B3D", valore: recupero.map { "\($0)" } ?? "Senza dati", sotto: recupero == nil ? "manca la notte" : dettagli.joined(separator: ", "), colore: recupero.map(tinta)) { ApriPerf.apri(.oggi) }
-            riquadro("Budget", "eurosign", "#FF9500", valore: soldi, sotto: fin.oggiMale.vero ? "oltre la soglia" : "per oggi", colore: fin.oggiMale.vero ? .pericoloLife : nil) { apri("finanze") }
-            riquadro("Rank", "graduationcap.fill", "#FFD60A", valore: studio, sotto: materia, colore: rank.urgente.vero ? .pericoloLife : nil) { apri("rank") }
-            riquadro("Domani", "sunrise.fill", "#5AC8FA", valore: alle, sotto: chi) {
-                StatoCalendario.s.ancora = domani
-                Instradatore.s.apri(.calendario)
-            }
+            riquadro("Corpo", valore: recupero.map { "\($0)" } ?? "Senza dati", sotto: recupero == nil ? "manca la notte" : dettagli.joined(separator: ", "), colore: recupero.map(tinta), anello: recupero.map { Double($0) / 100 }) { ApriPerf.apri(.oggi) }
+            riquadro("Budget", valore: soldi, sotto: fin.oggiMale.vero ? "oltre la soglia" : "per oggi", colore: fin.oggiMale.vero ? .pericoloLife : nil, barra: usata) { apri("finanze") }
+            riquadro("Rank", valore: studio, sotto: materia, colore: rank.urgente.vero ? .pericoloLife : nil) { apri("rank") }
+            riquadro("Domani", valore: alle, sotto: chi) { Instradatore.s.apriGiorno(domani) }
         }
     }
 
@@ -465,45 +468,137 @@ struct Home: View {
 
     private func tinta(_ recupero: Int) -> Color { recupero >= 67 ? .successoLife : recupero >= 34 ? Color(hex: "#FFCC00") : .pericoloLife }
 
-    private func riquadro(_ nome: String, _ icona: String, _ tinta: String, valore: String, sotto: String, colore: Color? = nil, apri: @escaping () -> Void) -> some View {
+    private func riquadro(_ nome: String, valore: String, sotto: String, colore: Color? = nil, anello: Double? = nil, barra: Double? = nil, apri: @escaping () -> Void) -> some View {
         Button {
             tocco()
             apri()
         } label: {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 7) {
-                    Image(systemName: icona)
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Color(hex: tinta))
-                        .frame(width: 26, height: 26)
-                        .background(Color(hex: tinta).opacity(0.16), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    Text(nome).font(.footnote.weight(.semibold)).foregroundStyle(Color.secondarioLife).lineLimit(1)
+                HStack(alignment: .top) {
+                    Text(nome).font(.subheadline.weight(.medium)).foregroundStyle(Color.secondarioLife).lineLimit(1)
                     Spacer(minLength: 4)
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.terziarioLife)
+                    if let anello { Anello(valore: anello, misura: 26, spessore: 4, colore: colore ?? .successoLife) }
                 }
-                Spacer(minLength: 8)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(valore)
-                        .font(.title2.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(colore ?? Color.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .contentTransition(.numericText())
-                        .frame(height: 28, alignment: .leading)
-                    Text(sotto.isEmpty ? " " : sotto)
-                        .font(.caption)
-                        .foregroundStyle(Color.secondarioLife)
-                        .lineLimit(1)
-                        .frame(height: 15, alignment: .leading)
+                Spacer(minLength: 6)
+                Text(valore)
+                    .font(.system(size: 26, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(anello == nil ? colore ?? Color.primary : Color.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .contentTransition(.numericText())
+                if let barra {
+                    Barra(valore: barra, colore: colore ?? accentoFinanze, altezza: 4).padding(.top, 5).padding(.bottom, 1)
                 }
+                Text(sotto.isEmpty ? " " : sotto)
+                    .font(.footnote)
+                    .foregroundStyle(Color.secondarioLife)
+                    .lineLimit(1)
+                    .padding(.top, 3)
             }
             .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 112, maxHeight: 112, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 116, maxHeight: 116, alignment: .topLeading)
             .vetroLife()
         }
         .buttonStyle(StilePremuto())
+    }
+}
+
+/// Solo il cielo segue il dito: il resto della Home non si ridisegna.
+private struct CieloHome: View {
+    @ObservedObject var orologio: OraHome
+    let luce: LuceDelGiorno
+    var body: some View { Cielo(ora: orologio.ora, luce: luce) }
+}
+
+/// La frase che conta e la curva del sole. Trascinando si legge com'è messa la giornata a un'altra ora.
+private struct TestaHome: View {
+    @ObservedObject var orologio: OraHome
+    let luce: LuceDelGiorno
+    let giornata: [Home.Voce]
+    let momento: StatoPerf.Momento
+    let gesto: (nome: String, apri: () -> Void)?
+    @State private var larghezza: CGFloat = 340
+
+    private func testo(_ m: Int) -> String { String(format: "%02d:%02d", m / 60, m % 60) }
+
+    private func fra(_ m: Int) -> String { m < 60 ? "fra \(m) minuti" : m % 60 == 0 ? (m == 60 ? "fra un'ora" : "fra \(m / 60) ore") : "fra \(m / 60) h \(m % 60)" }
+
+    /// Cosa succede a quel minuto: dove sei, o quanto sei libero.
+    private func frase(_ m: Int, guardando: Bool) -> (titolo: String, testo: String)? {
+        let dopo = giornata.filter { $0.quando > m }
+        if let v = giornata.last(where: { $0.quando <= m && ($0.fine ?? $0.quando + 60) > m }) {
+            let coda = dopo.first.map { " Poi \($0.nome) alle \($0.etichetta)." } ?? " Poi sei libero."
+            return (v.nome, "Fino alle \(testo(v.fine ?? v.quando + 60))\(v.dove.isEmpty ? "" : ", \(v.dove)").\(coda)")
+        }
+        if let p = dopo.first {
+            let manca = p.quando - m
+            if !guardando {
+                guard manca <= 90 else { return nil }
+                let seguente = dopo.dropFirst().first
+                let fine = p.fine ?? p.quando + 60
+                let coda = seguente.map { $0.quando - fine > 30 ? " Poi libero fino alle \($0.etichetta)." : " Poi \($0.nome)." } ?? ""
+                return ("\(p.nome) \(fra(manca))", "Alle \(p.etichetta)\(p.dove.isEmpty ? "" : ", \(p.dove)").\(coda)")
+            }
+            return ("Libero fino alle \(p.etichetta)", "Poi \(p.nome)\(p.dove.isEmpty ? "" : ", \(p.dove)").")
+        }
+        return guardando ? ("Libero", "Dalle \(testo(m)) non hai altri impegni.") : nil
+    }
+
+    var body: some View {
+        let guardando = orologio.guardata != nil
+        let m = Int((orologio.ora * 60).rounded())
+        let detta = frase(m, guardando: guardando)
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                if guardando {
+                    Text("Alle \(testo(min(m, 23 * 60 + 59)))").font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.white.opacity(0.75))
+                }
+                Text(detta?.titolo ?? momento.titolo)
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                Text(detta?.testo ?? momento.testo)
+                    .font(.system(size: 17))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .fixedSize(horizontal: false, vertical: true)
+                if detta == nil, !guardando, let gesto {
+                    Button {
+                        tocco()
+                        gesto.apri()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(gesto.nome).lineLimit(1)
+                            Image(systemName: "chevron.right").font(.caption.weight(.bold))
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(minHeight: 40)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(StilePremuto())
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .bottomLeading)
+
+            CurvaSole(ora: orologio.ora, luce: luce, tratti: giornata.map { CurvaSole.Tratto(da: Double($0.quando) / 60, a: Double($0.fine ?? $0.quando + 60) / 60, colore: $0.colore) })
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { larghezza = $0 }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 8)
+                        .onChanged { g in
+                            let nuova = CurvaSole.ora(a: g.location.x, larghezza: larghezza)
+                            let prima = giornata.first { Double($0.quando) / 60 <= orologio.ora && Double($0.fine ?? $0.quando + 60) / 60 > orologio.ora }?.id
+                            let poi = giornata.first { Double($0.quando) / 60 <= nuova && Double($0.fine ?? $0.quando + 60) / 60 > nuova }?.id
+                            if prima != poi { toccoSelezione() }
+                            orologio.guardata = nuova
+                        }
+                        .onEnded { _ in
+                            withAnimation(.spring(response: 0.52, dampingFraction: 0.86)) { orologio.guardata = nil }
+                        }
+                )
+                .accessibilityLabel("La giornata")
+        }
     }
 }

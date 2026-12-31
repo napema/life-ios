@@ -92,6 +92,7 @@ struct VistaVassoio: View {
             }
             Text("I file restano 3 giorni, poi si cancellano da soli. Massimo 50 MB a file.").font(.caption).foregroundStyle(Color.secondarioLife).padding(.horizontal, 4)
         }
+        .toolbarTitleDisplayMode(.inlineLarge)
         .navigationTitle("Vassoio")
         .quickLookPreview($anteprima)
         .refreshable { await carica() }

@@ -25,6 +25,83 @@ private func perTag(_ tag: String?) -> (J) -> Bool {
     { t in tag == nil || t.tags.list.contains(.str(tag!)) }
 }
 
+// MARK: To do
+
+/// I posti di To do: le liste fisse di Things, poi progetti e aree.
+enum LuogoTodo: Hashable {
+    case entrata, oggi, programmate, qualsiasi, unGiorno, registro, cestino
+    case progetto(String)
+    case area(String)
+
+    var titolo: String {
+        switch self {
+        case .entrata: return "In entrata"
+        case .oggi: return "Oggi"
+        case .programmate: return "Programmate"
+        case .qualsiasi: return "In qualsiasi momento"
+        case .unGiorno: return "Un giorno"
+        case .registro: return "Registro"
+        case .cestino: return "Cestino"
+        case .progetto, .area: return ""
+        }
+    }
+    var icona: String {
+        switch self {
+        case .entrata: return "tray.fill"
+        case .oggi: return "star.fill"
+        case .programmate: return "calendar"
+        case .qualsiasi: return "square.stack.3d.up.fill"
+        case .unGiorno: return "archivebox.fill"
+        case .registro: return "checkmark.square.fill"
+        case .cestino: return "trash.fill"
+        case .progetto: return "circle"
+        case .area: return "square.grid.2x2"
+        }
+    }
+    var colore: Color {
+        switch self {
+        case .entrata: return Color(hex: "#3E9BFF")
+        case .oggi: return Color(hex: "#FFD02E")
+        case .programmate: return Color(hex: "#FF5B63")
+        case .qualsiasi: return Color(hex: "#35B9B0")
+        case .unGiorno: return Color(hex: "#D3B173")
+        case .registro: return Color(hex: "#43D06A")
+        default: return .secondarioLife
+        }
+    }
+}
+
+/// To do si apre su Oggi; indietro ci sono tutte le liste.
+struct VistaTodo: View {
+    @State private var percorso: [LuogoTodo]
+
+    init() {
+        let voluta = Instradatore.s.pagina
+        let mappa: [String: [LuogoTodo]] = ["liste": [], "programmate": [.programmate], "entrata": [.entrata], "qualsiasi": [.qualsiasi], "ungiorno": [.unGiorno], "registro": [.registro]]
+        _percorso = State(initialValue: mappa[voluta] ?? [.oggi])
+    }
+
+    var body: some View {
+        NavigationStack(path: $percorso) {
+            VistaListe()
+                .navigationDestination(for: LuogoTodo.self) { l in
+                    switch l {
+                    case .entrata: VistaEntrata()
+                    case .oggi: VistaOggi()
+                    case .programmate: VistaProgrammate()
+                    case .qualsiasi: VistaQualsiasi()
+                    case .unGiorno: VistaUnGiorno()
+                    case .registro: VistaRegistro()
+                    case .cestino: VistaCestino()
+                    case .progetto(let id): VistaProgetto(idProgetto: id)
+                    case .area(let id): VistaArea(idArea: id)
+                    }
+                }
+        }
+        .tint(Color.accentoLife)
+    }
+}
+
 // MARK: Oggi
 
 struct VistaOggi: View {
@@ -50,19 +127,13 @@ struct VistaOggi: View {
         ctxSera["evening"] = true
         let fattiLista = tasks.filter { !$0.completed_at.isNull && $0.deleted_at.isNull && Tempo.dataRoma($0.completed_at.str) == oggi }.sorted { $0.completed_at.t > $1.completed_at.t }
         let fatti = fattiLista.count
-        let (_, m, d) = Tempo.parti(oggi)
-        let dataTitolo = "\(Tempo.settimanaLunga[Tempo.giornoSettimana(oggi)].maiuscola) \(d) \(Tempo.mesiBrevi[m - 1])"
-        var sotto = dataTitolo
-        if !tutti.isEmpty {
-            sotto += " · \(tutti.count) da fare"
-        } else if fatti > 0 {
-            sotto += " · \(fatti) completati"
-        }
+        let (da, a) = Tempo.intervallo(oggi)
+        let adesso = Tempo.iso(Date())
+        let impegni = Azioni.eventi(da: da, a: a).filter { $0.all_day.vero || $0.end_at.t > adesso }
         var gruppi: [GruppoTask] = []
-        if !ritardo.isEmpty { gruppi.append(GruppoTask(id: "late", titolo: "In ritardo  \(ritardo.count)", coloreTitolo: .pericoloLife, tasks: ritardo, contesto: ctx)) }
-        if !conOra.isEmpty { gruppi.append(GruppoTask(id: "timed", titolo: "Con un orario  \(conOra.count)", tasks: conOra, contesto: ctx)) }
-        gruppi.append(GruppoTask(id: "today", titolo: ritardo.isEmpty && conOra.isEmpty ? nil : "Da fare oggi  \(senzaOra.count)", tasks: senzaOra, contesto: ctx))
-        if !sera.isEmpty { gruppi.append(GruppoTask(id: "evening", titolo: "Questa sera  \(sera.count)", tasks: sera, contesto: ctxSera)) }
+        if !impegni.isEmpty { gruppi.append(GruppoTask(id: "impegni", tasks: [], eventi: impegni)) }
+        gruppi.append(GruppoTask(id: "today", tasks: ritardo + conOra + senzaOra, contesto: ctx))
+        if !sera.isEmpty { gruppi.append(GruppoTask(id: "evening", titolo: "Questa sera", icona: "moon.fill", tasks: sera, contesto: ctxSera)) }
 
         let haNotifiche = notifiche.permesso == .notDetermined
         let haTag = tutti.contains { !$0.tags.list.isEmpty }
@@ -87,55 +158,33 @@ struct VistaOggi: View {
             opzioni: OpzioniRiga(mostraProgetto: true),
             vuoto: fatti > 0 ? "Tutto completato" : "Niente per oggi",
             iconaVuoto: fatti > 0 ? "checkmark.circle" : "star",
+            luogo: .oggi,
             contestoNuovo: ctx,
             testata: testataView,
             coda: fattiLista.isEmpty ? nil : AnyView(
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
                     Button {
                         toccoSelezione()
                         withAnimation(.snappy(duration: 0.25)) { mostraFatti.toggle() }
                     } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(Color.successoLife)
-                            Text("Completati oggi")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.secondarioLife)
-                            Text("\(fatti)")
-                                .font(.caption.weight(.semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(Color.secondarioLife)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-                            Spacer()
-                            Image(systemName: mostraFatti ? "chevron.down" : "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Color.terziarioLife)
+                        HStack(spacing: 6) {
+                            Text(fatti == 1 ? "1 fatta oggi" : "\(fatti) fatte oggi")
+                            Image(systemName: mostraFatti ? "chevron.down" : "chevron.right").font(.caption2.weight(.bold))
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
-                        .vetroLife(16)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Color.secondarioLife)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(StilePremuto())
+                    .buttonStyle(.plain)
                     if mostraFatti {
-                        VStack(spacing: 0) {
-                            ForEach(Array(fattiLista.enumerated()), id: \.element.id) { i, t in
-                                if i > 0 { Divider().padding(.leading, 46) }
-                                RigaTask(task: t, opzioni: OpzioniRiga(mostraProgetto: true))
-                                    .opacity(0.65)
-                                    .padding(.horizontal, 8)
-                            }
+                        ForEach(fattiLista, id: \.id) { t in
+                            RigaTask(task: t, opzioni: OpzioniRiga(mostraProgetto: true)).opacity(0.65)
                         }
-                        .padding(.vertical, 4)
-                        .vetroLife(18)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 }
             )
         )
-        .navigationTitle("Oggi")
-        .navigationSubtitle(sotto)
     }
 }
 
@@ -193,18 +242,18 @@ struct VistaProgrammate: View {
             gruppi: gruppi,
             opzioni: OpzioniRiga(mostraProgetto: true),
             contestoNuovo: gruppi.first?.contesto,
-            testata: AnyView(FiltroTag(tasks: tutti, tag: $tag))
+            testata: AnyView(FiltroTag(tasks: tutti, tag: $tag)),
+            luogo: .programmate
         )
-        .navigationTitle("Programmate")
     }
 }
 
 // MARK: Liste
 
+/// La radice di To do, come in Things: le liste fisse, i progetti, le aree.
 struct VistaListe: View {
     @ObservedObject private var archivio = Archivio.s
     @ObservedObject private var statoArchivio = StatoArchivio.s
-    @ObservedObject private var preferenze = Preferenze.s
     @State private var cerca = ""
 
     var body: some View {
@@ -214,117 +263,174 @@ struct VistaListe: View {
         let aperti = tasks.filter(Azioni.aperto)
         let oggi = Tempo.oggi()
         let inbox = Azioni.inbox?.id.str
-        return List {
+        let diOggi = tasks.filter { Azioni.inOggi($0, oggi) }
+        let tardi = diOggi.filter { Azioni.inRitardo($0, oggi) }.count
+        List {
             if !cerca.isEmpty {
-                let t = cerca.lowercased()
-                let trovati = tasks.filter { $0.deleted_at.isNull && ($0.title.t.lowercased().contains(t) || $0.notes.t.lowercased().contains(t)) }.prefix(60)
-                Section("Task") {
-                    ForEach(Array(trovati), id: \.id) { r in
-                        RigaTaskApribile(task: r)
-                    }
-                }
-                let progettiTrovati = progetti.filter { $0.name.t.lowercased().contains(t) }
-                if !progettiTrovati.isEmpty {
-                    Section("Progetti") {
-                        ForEach(progettiTrovati, id: \.id) { riga($0, tasks, aperti) }
-                    }
-                }
+                trovati(tasks, progetti, aperti)
             } else {
+                Section { voce(.entrata, tasks.filter { Azioni.inEntrata($0, inbox) }.count) }
                 Section {
-                    NavigationLink { VistaEntrata() } label: {
-                        conConteggio("In entrata", "tray.fill", .accentoLife, tasks.filter { Azioni.inEntrata($0, inbox) }.count)
-                    }
-                    NavigationLink { VistaQualsiasi() } label: {
-                        conConteggio("In qualsiasi momento", "square.stack.3d.up.fill", Color(hex: "#30B0C7"), tasks.filter { Azioni.inQualsiasi($0, oggi, inbox) }.count)
-                    }
-                    NavigationLink { VistaUnGiorno() } label: {
-                        conConteggio("Un giorno", "archivebox.fill", Color(hex: "#C9A15B"), tasks.filter { Azioni.aperto($0) && $0.someday.vero }.count)
-                    }
-                    NavigationLink { VistaRegistro() } label: {
-                        conConteggio("Registro", "checkmark.square.fill", .successoLife, 0)
-                    }
+                    voce(.oggi, diOggi.count, tardi: tardi)
+                    voce(.programmate)
+                    voce(.qualsiasi)
+                    voce(.unGiorno)
                 }
-                .listRowBackground(Color.cartaLife.opacity(0.84))
-                Section("Progetti") {
+                Section {
+                    voce(.registro)
+                    voce(.cestino)
+                }
+                Section {
                     ForEach(progetti.filter { !$0.is_inbox.vero && $0.area_id.isNull }, id: \.id) { riga($0, tasks, aperti) }
                     Button {
                         Domanda.chiedi(titolo: "Nome del progetto") { n in
                             if !n.isEmpty { Azioni.creaProgetto(n) }
                         }
-                    } label: { Label("Nuovo progetto", systemImage: "plus") }
-                }
-                .listRowBackground(Color.cartaLife.opacity(0.84))
+                    } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: "plus").font(.system(size: 15, weight: .semibold)).frame(width: 26)
+                            Text("Nuovo progetto").font(.body)
+                            Spacer()
+                        }
+                        .foregroundStyle(Color.secondarioLife)
+                        .frame(minHeight: 34)
+                    }
+                    .rigaNuda()
+                } header: { testa("Progetti") }
                 ForEach(Azioni.aree, id: \.id) { a in
-                    Section(a.name.t) {
-                        NavigationLink { VistaArea(idArea: a.id.t) } label: { Label("Tutta l'area", systemImage: "square.grid.2x2").foregroundStyle(Color.primary) }
+                    Section {
                         ForEach(progetti.filter { $0.area_id == a.id }, id: \.id) { riga($0, tasks, aperti) }
-                    }
-                    .listRowBackground(Color.cartaLife.opacity(0.84))
-                }
-                Section("Calendari") {
-                    ForEach(Azioni.sorgenti) { c in
-                        Button { Azioni.cambia(sorgente: c, ["hidden": .bool(!c.nascosto)]) } label: { rigaCalendario(c.nome, .life(c.colore), !c.nascosto, c.predefinito ? "Predefinito" : nil) }
-                    }
-                    Button { preferenze.promemoriaInCalendario.toggle() } label: {
-                        rigaCalendario("Promemoria", .accentoLife, preferenze.promemoriaInCalendario, "To do")
+                    } header: {
+                        NavigationLink(value: LuogoTodo.area(a.id.t)) { testa(a.name.t) }.buttonStyle(.plain)
                     }
                 }
-                .listRowBackground(Color.cartaLife.opacity(0.84))
-                Section {
-                    NavigationLink { VistaCestino() } label: { Label("Cestino", systemImage: "trash").foregroundStyle(Color.primary) }
-                } footer: {
-                    Text(statoSync).frame(maxWidth: .infinity, alignment: .center).padding(.top, 8)
+                if let statoSync {
+                    Text(statoSync)
+                        .font(.footnote)
+                        .foregroundStyle(Color.terziarioLife)
+                        .frame(maxWidth: .infinity)
+                        .rigaNuda()
                 }
-                .listRowBackground(Color.cartaLife.opacity(0.84))
             }
         }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(14)
         .fondoLife()
-        .navigationTitle("Liste")
+        .spazioBarra()
+        .navigationTitle("To do")
+        .toolbarTitleDisplayMode(.inlineLarge)
         .searchable(text: $cerca, prompt: "Cerca")
+        .onAppear { Instradatore.s.contestoTask = [:] }
     }
 
-    private var statoSync: String {
+    @ViewBuilder
+    private func trovati(_ tasks: [J], _ progetti: [J], _ aperti: [J]) -> some View {
+        let t = cerca.lowercased()
+        let task = tasks.filter { $0.deleted_at.isNull && ($0.title.t.lowercased().contains(t) || $0.notes.t.lowercased().contains(t)) }.prefix(60)
+        let progettiTrovati = progetti.filter { $0.name.t.lowercased().contains(t) }
+        Section {
+            ForEach(Array(task), id: \.id) { r in RigaTaskApribile(task: r).rigaNuda() }
+            ForEach(progettiTrovati, id: \.id) { riga($0, tasks, aperti) }
+        }
+    }
+
+    /// Solo quando c'è qualcosa da sapere: se è tutto a posto non si dice niente.
+    private var statoSync: String? {
         switch archivio.stato {
-        case .offline: return "Offline · le modifiche verranno sincronizzate"
+        case .offline: return "Offline: le modifiche partono appena torna la rete"
         case .errore: return "Sincronizzazione non riuscita"
-        default: return archivio.inCoda > 0 ? "\(archivio.inCoda) modifiche da inviare" : "Sincronizzato"
+        default: return archivio.inCoda > 0 ? "\(archivio.inCoda) modifiche da inviare" : nil
         }
     }
 
-    private func conConteggio(_ nome: String, _ icona: String, _ colore: Color, _ n: Int) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icona)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(colore)
-                .frame(width: 28, height: 28)
-                .background(colore.opacity(0.16), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            Text(nome)
-            Spacer()
-            if n > 0 {
-                Text("\(n)")
-                    .font(.caption.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.secondarioLife)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+    private func testa(_ t: String) -> some View {
+        Text(t)
+            .font(.headline)
+            .foregroundStyle(Color.primary)
+            .textCase(nil)
+            .padding(.leading, -12)
+    }
+
+    private func voce(_ l: LuogoTodo, _ n: Int = 0, tardi: Int = 0) -> some View {
+        ZStack {
+            // La riga intera porta alla lista, senza la freccetta di sistema
+            NavigationLink(value: l) { EmptyView() }.opacity(0)
+            HStack(spacing: 14) {
+                Image(systemName: l.icona)
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(l.colore)
+                    .frame(width: 26)
+                Text(l.titolo).font(.body.weight(.semibold))
+                Spacer()
+                if tardi > 0 {
+                    Text("\(tardi)")
+                        .font(.footnote.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .frame(minWidth: 22, minHeight: 22)
+                        .background(Color.pericoloLife, in: Capsule())
+                }
+                if n > 0 { Text("\(n)").monospacedDigit().foregroundStyle(Color.secondarioLife) }
             }
+            .frame(minHeight: 34)
         }
+        .rigaNuda()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(l.titolo)
     }
 
     private func riga(_ p: J, _ tasks: [J], _ aperti: [J]) -> some View {
-        NavigationLink { VistaProgetto(idProgetto: p.id.t) } label: {
-            HStack(spacing: 10) {
-                IconaProgetto(progetto: p, tasks: tasks)
-                Text(p.name.t)
+        let n = aperti.filter { $0.project_id == p.id }.count
+        return ZStack {
+            NavigationLink(value: LuogoTodo.progetto(p.id.t)) { EmptyView() }.opacity(0)
+            HStack(spacing: 14) {
+                IconaProgetto(progetto: p, tasks: tasks).frame(width: 26)
+                Text(p.name.t).font(.body)
                 Spacer()
-                let n = aperti.filter { $0.project_id == p.id }.count
-                if n > 0 { Text("\(n)").foregroundStyle(Color.secondarioLife) }
+                if n > 0 { Text("\(n)").monospacedDigit().foregroundStyle(Color.secondarioLife) }
             }
+            .frame(minHeight: 34)
         }
+        .rigaNuda()
+    }
+}
+
+extension View {
+    /// Una riga senza carta e senza filo: conta quello che c'è scritto.
+    func rigaNuda() -> some View {
+        listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 3, leading: 6, bottom: 3, trailing: 6))
+    }
+}
+
+/// Quali calendari si vedono: sta nel Calendario.
+struct FoglioCalendari: View {
+    @ObservedObject private var archivio = Archivio.s
+    @ObservedObject private var preferenze = Preferenze.s
+    @Environment(\.dismiss) private var chiudi
+
+    var body: some View {
+        let _ = archivio.versione
+        NavigationStack {
+            List {
+                ForEach(Azioni.sorgenti) { c in
+                    Button { Azioni.cambia(sorgente: c, ["hidden": .bool(!c.nascosto)]) } label: { riga(c.nome, .life(c.colore), !c.nascosto, c.predefinito ? "Predefinito" : nil) }
+                }
+                Button { preferenze.promemoriaInCalendario.toggle() } label: {
+                    riga("Promemoria", .accentoLife, preferenze.promemoriaInCalendario, "To do")
+                }
+            }
+            .fondoLife()
+            .navigationTitle("Calendari")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fine") { chiudi() } } }
+        }
+        .presentationDetents([.medium, .large])
     }
 
-    private func rigaCalendario(_ nome: String, _ colore: Color, _ acceso: Bool, _ nota: String?) -> some View {
+    private func riga(_ nome: String, _ colore: Color, _ acceso: Bool, _ nota: String?) -> some View {
         HStack(spacing: 10) {
             ZStack {
                 Circle().strokeBorder(colore, lineWidth: 2).background(Circle().fill(acceso ? colore : .clear))
@@ -358,8 +464,7 @@ struct VistaEntrata: View {
         let inbox = Azioni.inbox?.id.str
         let lista = Azioni.tasks.filter { Azioni.inEntrata($0, inbox) }.sorted(by: Azioni.ordina)
         let ctx: [String: J] = ["project_id": .opz(inbox), "heading_id": nil, "due_at": nil, "due_has_time": false, "someday": false]
-        return ListaTask(gruppi: [GruppoTask(id: "inbox", tasks: lista, contesto: ctx)], opzioni: OpzioniRiga(mostraQuando: true), vuoto: "La tua In entrata è vuota", iconaVuoto: "tray", contestoNuovo: ctx)
-            .navigationTitle("In entrata")
+        return ListaTask(gruppi: [GruppoTask(id: "inbox", tasks: lista, contesto: ctx)], opzioni: OpzioniRiga(mostraQuando: true), vuoto: "La tua In entrata è vuota", iconaVuoto: "tray", luogo: .entrata, contestoNuovo: ctx)
     }
 }
 
@@ -386,8 +491,7 @@ struct VistaQualsiasi: View {
         let oggi = Tempo.oggi()
         let inbox = Azioni.inbox?.id.str
         let tutti = Azioni.tasks.filter { Azioni.inQualsiasi($0, oggi, inbox) }
-        return ListaTask(gruppi: gruppiPerProgetto(tutti.filter(perTag(tag)), contesto: ["someday": false]), opzioni: OpzioniRiga(mostraQuando: true), vuoto: "Nessun task attivo", iconaVuoto: "square.stack.3d.up", contestoNuovo: ["someday": false], testata: AnyView(FiltroTag(tasks: tutti, tag: $tag)))
-            .navigationTitle("In qualsiasi momento")
+        return ListaTask(gruppi: gruppiPerProgetto(tutti.filter(perTag(tag)), contesto: ["someday": false]), opzioni: OpzioniRiga(mostraQuando: true), vuoto: "Nessun task attivo", iconaVuoto: "square.stack.3d.up", luogo: .qualsiasi, contestoNuovo: ["someday": false], testata: AnyView(FiltroTag(tasks: tutti, tag: $tag)))
     }
 }
 
@@ -398,8 +502,7 @@ struct VistaUnGiorno: View {
         let _ = archivio.versione
         let tutti = Azioni.tasks.filter { Azioni.aperto($0) && $0.someday.vero }
         let ctx: [String: J] = ["someday": true, "due_at": nil, "due_has_time": false]
-        return ListaTask(gruppi: gruppiPerProgetto(tutti.filter(perTag(tag)), contesto: ctx), vuoto: "Niente messo da parte per un giorno", iconaVuoto: "archivebox", contestoNuovo: ctx, testata: AnyView(FiltroTag(tasks: tutti, tag: $tag)))
-            .navigationTitle("Un giorno")
+        return ListaTask(gruppi: gruppiPerProgetto(tutti.filter(perTag(tag)), contesto: ctx), vuoto: "Niente messo da parte per un giorno", iconaVuoto: "archivebox", luogo: .unGiorno, contestoNuovo: ctx, testata: AnyView(FiltroTag(tasks: tutti, tag: $tag)))
     }
 }
 
@@ -413,8 +516,7 @@ struct VistaRegistro: View {
             if let g = Tempo.dataRoma(t.completed_at.str), !giorni.contains(g) { giorni.append(g) }
         }
         let gruppi = giorni.map { g in GruppoTask(id: g, titolo: Tempo.etichetta(g).maiuscola, tasks: fatti.filter { Tempo.dataRoma($0.completed_at.str) == g }) }
-        return ListaTask(gruppi: gruppi, opzioni: OpzioniRiga(mostraProgetto: true), vuoto: "Qui finiscono i task completati", iconaVuoto: "checkmark.square")
-            .navigationTitle("Registro")
+        return ListaTask(gruppi: gruppi, opzioni: OpzioniRiga(mostraProgetto: true), vuoto: "Qui finiscono i task completati", iconaVuoto: "checkmark.square", luogo: .registro)
     }
 }
 
@@ -435,7 +537,10 @@ struct VistaCestino: View {
                 }
             }
         }
+        .fondoLife()
+        .spazioBarra()
         .navigationTitle("Cestino")
+        .onAppear { Instradatore.s.contestoTask = [:] }
         .toolbar {
             if !cestinati.isEmpty {
                 Button("Svuota", role: .destructive) {
@@ -494,6 +599,8 @@ struct VistaProgetto: View {
         return ListaTask(
             gruppi: gruppi,
             opzioni: OpzioniRiga(mostraQuando: true),
+            luogo: .progetto(idProgetto),
+            titolo: p.name.t,
             contestoNuovo: ["project_id": .str(idProgetto), "heading_id": nil],
             testata: AnyView(VStack(alignment: .leading, spacing: 10) {
                 TextField("Note", text: $note, axis: .vertical)
@@ -515,7 +622,6 @@ struct VistaProgetto: View {
                 }
             })
         )
-        .navigationTitle(p.name.t)
         .onAppear { note = p.notes.t }
         .toolbar {
             Menu {
@@ -578,7 +684,7 @@ struct VistaArea: View {
         let progetti = Azioni.progetti.filter { $0.area_id.str == idArea }
         return List {
             ForEach(progetti, id: \.id) { p in
-                NavigationLink { VistaProgetto(idProgetto: p.id.t) } label: {
+                NavigationLink(value: LuogoTodo.progetto(p.id.t)) {
                     HStack(spacing: 10) {
                         IconaProgetto(progetto: p, tasks: tasks)
                         Text(p.name.t)
@@ -591,6 +697,8 @@ struct VistaArea: View {
                 }
             } label: { Label("Nuovo progetto", systemImage: "plus") }
         }
+        .fondoLife()
+        .spazioBarra()
         .navigationTitle(area.name.t)
         .toolbar {
             Menu {

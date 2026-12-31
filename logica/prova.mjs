@@ -74,6 +74,24 @@ prova('finanze: categorie', () => chiama('finanze.notato.categorieConfronto', ch
 prova('finanze: avvisi', () => chiama('finanze.consigliere.avvisiQualita').length);
 prova('finanze: ricarica', () => chiama('finanze.calcolo.finoAllaRicarica').giorni);
 prova('finanze: stipendio', () => chiama('finanze.stipendio.stipendioAtteso').importo);
+prova('finanze: senza importo vale l’ultimo stipendio registrato', () => {
+  chiama('finanze.dati.salvaMovimento', { id: 'm_stip', data: '2026-01-22', tipo: 'in', imp: 123400, nota: 'Stipendio', stip: true, cat: null, sub: null, rif: null, ecc: false, pocket: 'principale', pocketTo: null });
+  const v = chiama('finanze.stipendio.stipendioAtteso').importo;
+  chiama('finanze.dati.eliminaMovimento', 'm_stip');
+  if (v !== 123400) throw new Error(String(v));
+  return v;
+});
+prova('finanze: un ricorrente pagato esce dai prossimi giorni', () => {
+  const oggi = chiama('ui.oggiISO');
+  chiama('finanze.dati.salvaRicorrente', { id: 'r_prova', nome: 'Prova', imp: 3399, cat: 'fisse', pocket: 'fisse', tipo: 'fissa', cadenza: 'mensile', giorno: Number(oggi.slice(8)), attivo: true });
+  const voci = () => chiama('finanze.piano.inArrivoDiviso', 14, oggi).prima.voci.filter((v) => v.id === 'r_prova');
+  const prima = voci();
+  if (prima.length !== 1) throw new Error(`prima ${prima.length}`);
+  chiama('finanze.dati.segnaScadenzaPagata', 'r_prova', prima[0].quando);
+  if (voci().length) throw new Error('resta in lista');
+  chiama('finanze.dati.eliminaRicorrente', 'r_prova');
+  return prima[0].quando;
+});
 prova('finanze: il travaso segue lo stipendio aggiornato', () => {
   const data = chiama('finanze.calcolo.prossimoStipendio', chiama('ui.oggiISO'));
   const ultimo = (r) => r.righe[r.righe.length - 1].imp;

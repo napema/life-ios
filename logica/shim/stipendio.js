@@ -4,7 +4,9 @@ import { movimentiVivi, stato } from '@atlas/finanze/dati.js';
 import { oggiISO, piuGiorni } from '../../../src/atlas/core/ui';
 
 export const IMPORTO_STIPENDIO_BASE = 0; // il valore vero è nella configurazione dell'account
-export const importoStipendio = () => Number(stato().config?.importoStipendio) || IMPORTO_STIPENDIO_BASE;
+/** Se l'importo non è mai stato impostato vale l'ultimo stipendio registrato: «+0 €» non dice niente. */
+const ultimoRegistrato = () => movimentiVivi().filter((m) => m.tipo === 'in' && m.stip && m.imp > 0).sort((a, b) => b.data.localeCompare(a.data))[0]?.imp || 0;
+export const importoStipendio = () => Number(stato().config?.importoStipendio) || ultimoRegistrato() || IMPORTO_STIPENDIO_BASE;
 /** L'importo di uno stipendio preciso: quello messo per quella data, se c'è, altrimenti quello di sempre. */
 export const importoDi = (data) => Number(stato().config?.importiStipendio?.[data]) || importoStipendio();
 

@@ -55,6 +55,25 @@ struct Titoletto: View {
     }
 }
 
+/// Una cifra grande con i centesimi piccoli: si legge prima quello che conta.
+struct CifraGrande: View {
+    let centesimi: Double
+    var misura: CGFloat = 64
+    var colore: Color = .primary
+    var body: some View {
+        let intera = euro(centesimi)
+        let parti = intera.split(separator: ",", maxSplits: 1).map(String.init)
+        (Text(parti.first ?? intera).font(.system(size: misura, weight: .bold))
+            + Text(parti.count > 1 ? ",\(parti[1])" : "").font(.system(size: misura * 0.42, weight: .semibold)).foregroundColor(colore.opacity(0.6)))
+            .monospacedDigit()
+            .foregroundStyle(colore)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .contentTransition(.numericText())
+            .accessibilityLabel(intera)
+    }
+}
+
 /// Un numero con la sua etichetta.
 struct Kpi: View {
     let eti: String
@@ -102,7 +121,7 @@ struct RigaAzione<Bottoni: View>: View {
         }
         .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 12)
         .vetroLife()
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(bordo ? colore.opacity(0.5) : .clear, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(bordo ? colore.opacity(0.5) : .clear, lineWidth: 1))
         .opacity(smorzata ? 0.45 : 1)
     }
 }
@@ -457,40 +476,31 @@ struct Riepilogo: View {
         } else {
             let oltre = q.resta.d < 0
             let quota = q.quota.d > 0 ? min(1, q.speso.d / q.quota.d) : 1
-            VStack(spacing: 8) {
-                Text(oltre ? "Oltre la quota di oggi" : "Oggi puoi spendere")
-                    .font(.subheadline)
+            VStack(spacing: 6) {
+                Text(oltre ? "Sei oltre la quota di oggi" : "Oggi puoi spendere")
+                    .font(.body)
                     .foregroundStyle(oltre ? Color.pericoloLife : Color.secondarioLife)
-                Text(euro(q.resta))
-                    .font(.system(size: 56, weight: .bold))
-                    .monospacedDigit()
-                    .foregroundStyle(oltre ? Color.pericoloLife : Color.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .contentTransition(.numericText())
-                Text(oltre ? "Oltre quota" : "In linea")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(oltre ? Color.pericoloLife : Color.successoLife)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background((oltre ? Color.pericoloLife : Color.successoLife).opacity(0.14), in: Capsule())
+                CifraGrande(centesimi: q.resta.d, colore: oltre ? .pericoloLife : .primary)
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color(uiColor: .tertiarySystemFill))
+                        Capsule().fill(Color.primary.opacity(0.1))
                         Capsule().fill(oltre ? Color.pericoloLife : accentoFinanze)
-                            .frame(width: g.size.width * quota)
+                            .frame(width: max(8, g.size.width * quota))
                             .animation(.spring(response: 0.45, dampingFraction: 0.85), value: quota)
                     }
                 }
-                .frame(width: 220, height: 6)
-                .padding(.top, 2)
-                Text("spesi \(euro(q.speso)) di \(euro(q.quota))")
-                    .font(.footnote)
+                .frame(height: 8)
+                .padding(.horizontal, 24)
+                .padding(.top, 4)
+                Text("Spesi \(euro(q.speso)) di \(euro(q.quota))")
+                    .font(.subheadline)
                     .monospacedDigit()
                     .foregroundStyle(Color.secondarioLife)
+                    .padding(.top, 4)
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 6)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
         }
     }
 
@@ -530,7 +540,6 @@ struct Riepilogo: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(viola.opacity(0.13), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .vetroLife()
     }
 
@@ -635,18 +644,47 @@ struct Riepilogo: View {
         return conTasso("da parte")
     }
 
+    private static let tinteSoldi = [Color(hex: "#FF9500"), Color(hex: "#4EA3FF"), Color(hex: "#43D06A"), Color(hex: "#8E8CFF"), Color(hex: "#35B9B0"), Color(hex: "#D3B173"), Color(hex: "#FF6A8B"), Color(hex: "#8E8E93")]
+
+    /// Una barra sola: quanto pesa ogni posto sul totale.
+    @ViewBuilder private func divisione(_ pk: [J]) -> some View {
+        let somma = pk.reduce(0) { $0 + max(0, $1.saldoVero.d) }
+        if somma > 0 {
+            GeometryReader { g in
+                HStack(spacing: 2) {
+                    ForEach(Array(pk.enumerated()), id: \.element.id) { i, p in
+                        let parte = max(0, p.saldoVero.d) / somma
+                        if parte > 0.004 {
+                            Rectangle()
+                                .fill(Self.tinteSoldi[i % Self.tinteSoldi.count])
+                                .frame(width: max(3, (g.size.width - CGFloat(pk.count - 1) * 2) * parte))
+                        }
+                    }
+                }
+            }
+            .frame(height: 10)
+            .clipShape(Capsule())
+            .accessibilityHidden(true)
+            .padding(.bottom, 4)
+        }
+    }
+
     private func soldi(_ pk: [J], totale: Double, piano: J, oggi: J, pacAttivo: Bool?) -> some View {
         let all = fin("chiusura.allineamento", oggi)
         return VStack(alignment: .leading, spacing: 8) {
             Titoletto(testo: "I soldi", coda: euro(totale, tondo: true))
+            divisione(pk)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(pk, id: \.id) { p in
+                ForEach(Array(pk.enumerated()), id: \.element.id) { i, p in
                     Button {
                         tocco()
                         fogli.apri(.pocket)
                     } label: {
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(p.nome.t).font(.footnote).foregroundStyle(Color.secondarioLife).lineLimit(1)
+                            HStack(spacing: 7) {
+                                Circle().fill(Self.tinteSoldi[i % Self.tinteSoldi.count]).frame(width: 8, height: 8)
+                                Text(p.nome.t).font(.subheadline).foregroundStyle(Color.secondarioLife).lineLimit(1)
+                            }
                             Spacer(minLength: 4)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(euro(p.saldoVero, tondo: true))
@@ -696,11 +734,11 @@ private struct Prossimi: View {
                 if stipendio.dovuto.vero { rigaStipendio }
                 ForEach(voci, id: \.self) { v in
                     if v.entrata.vero {
-                        rigaElenco(data: gg(v.quando.t), nome: v.nome.t, nota: "su \(nomePocket(v.pocket.str))", cifra: "+\(euro(v.importo))") { Fogli.s.apri(.arrivo(v)) }
+                        riga(v.quando.t, v.nome.t, "su \(nomePocket(v.pocket.str))", male: false, "+\(euro(v.importo))", verdeEntrata) { Fogli.s.apri(.arrivo(v)) }
                     } else {
                         let cop = arrivo.prima.perPocket[v.tasca.str ?? v.pocket.str ?? "principale"]
                         let male = !cop.isNull && !cop.coperto.vero
-                        rigaElenco(data: gg(v.quando.t), nome: v.nome.t, nota: male ? "\(nomePocket(v.pocket.str)) · manca \(euro(cop.scoperto, tondo: true))" : nomePocket(v.pocket.str), notaMale: male, cifra: euro(v.importo)) { Fogli.s.apri(.arrivo(v)) }
+                        riga(v.quando.t, v.nome.t, male ? "\(nomePocket(v.pocket.str)), manca \(euro(cop.scoperto, tondo: true))" : nomePocket(v.pocket.str), male: male, euro(v.importo)) { Fogli.s.apri(.arrivo(v)) }
                     }
                 }
                 if tutte.count > voci.count {
@@ -714,22 +752,37 @@ private struct Prossimi: View {
         }
     }
 
-    private var rigaStipendio: some View {
-        Button { Fogli.s.apri(.stipendio) } label: {
-            HStack(spacing: 10) {
-                Text(gg(stipendio.data.t)).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(verdeEntrata).frame(width: 54, alignment: .leading)
+    /// Il giorno a sinistra come sul calendario: numero grande, giorno della settimana sotto.
+    private func data(_ g: String, _ colore: Color = .primary) -> some View {
+        VStack(spacing: 0) {
+            Text("\(Tempo.parti(g).2)").font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(colore)
+            Text(g == oggi ? "oggi" : Tempo.settimanaBreve[Tempo.giornoSettimana(g)]).font(.caption2.weight(.medium)).foregroundStyle(Color.secondarioLife)
+        }
+        .frame(width: 36)
+    }
+
+    private func riga(_ g: String, _ nome: String, _ nota: String, male: Bool, _ cifra: String, _ colore: Color = .primary, _ azione: @escaping () -> Void) -> some View {
+        Button {
+            tocco()
+            azione()
+        } label: {
+            HStack(spacing: 12) {
+                data(g)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(stipendio.dovuto.vero ? "Stipendio · da registrare" : "Stipendio · giorno di paga").font(.subheadline)
-                    Text(stipendio.dovuto.vero ? "tocca per registrarlo" : "fra \(plurale(stipendio.fra, "giorno", "giorni"))").font(.caption).foregroundStyle(Color.secondarioLife)
+                    Text(nome).font(.body).lineLimit(1)
+                    Text(nota).font(.footnote).foregroundStyle(male ? Color.pericoloLife : Color.secondarioLife).lineLimit(1)
                 }
-                Spacer()
-                Text("+\(euro(stipendio.importo, tondo: true))").font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(verdeEntrata)
+                Spacer(minLength: 6)
+                Text(cifra).font(.body.weight(.medium)).monospacedDigit().foregroundStyle(colore)
             }
-            .padding(8)
-            .background(verdeEntrata.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.vertical, 3)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private var rigaStipendio: some View {
+        riga(stipendio.data.t, "Stipendio", stipendio.dovuto.vero ? "tocca per registrarlo" : "fra \(plurale(stipendio.fra, "giorno", "giorni"))", male: false, "+\(euro(stipendio.importo, tondo: true))", verdeEntrata) { Fogli.s.apri(.stipendio) }
     }
 }
 

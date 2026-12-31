@@ -79,7 +79,6 @@ struct VistaRank: View {
     let scheda: String
     @State private var aperta: ProvaAperta?
     @State private var avanza: AvanzamentoAperto?
-    @State private var mostraNuova = false
     @State private var filtroBinario = "tutti"
     @State private var ordineVoti = "recenti"
     @State private var apriSimulatore = false
@@ -89,7 +88,7 @@ struct VistaRank: View {
         switch scheda {
         case "voti": return "Storico voti"
         case "andamento": return "Andamento"
-        case "altro": return "Impostazioni"
+        case "altro": return "Altro"
         default: return "Rank"
         }
     }
@@ -106,23 +105,10 @@ struct VistaRank: View {
             }
         }
         .refreshable { Logica.s.sincronizza() }
+        .toolbarTitleDisplayMode(.inlineLarge)
         .navigationTitle(titoloNav)
-        .toolbar {
-            if scheda == "quadro" || scheda == "voti" {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        tocco()
-                        mostraNuova = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel(scheda == "voti" ? "Registra voto" : "Nuova prova")
-                }
-            }
-        }
         .sheet(item: $aperta) { a in FoglioEsito(p: a.p) }
         .sheet(item: $avanza) { a in FoglioAvanzamento(r: a.r) }
-        .sheet(isPresented: $mostraNuova) { FoglioNuovaProva(soloVoto: scheda == "voti") }
     }
 
     // MARK: - Tab 1: Quadro
@@ -845,7 +831,7 @@ private struct FoglioEsito: View {
     }
 }
 
-private struct FoglioNuovaProva: View {
+struct FoglioNuovaProva: View {
     let soloVoto: Bool
     @Environment(\.dismiss) private var chiudi
     @State private var binario = "accertamento"

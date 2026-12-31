@@ -60,7 +60,7 @@ final class ProveCalendario: XCTestCase {
     /// Le schede già aperte non devono riportare indietro quella che stai guardando.
     func testDopoAverCambiatoScheda() {
         let app = apri("week")
-        app.tabBars.buttons["Giorno"].tap()
+        app.buttons["Giorno"].tap()
         Thread.sleep(forTimeInterval: 1)
         let prima = visibile(app)
         trascina(app, da: 0.85, a: 0.2)
@@ -192,10 +192,10 @@ final class ProveCalendario: XCTestCase {
         app.terminate()
     }
 
-    /// I tre puntini di Finanze aprono il menu ogni volta, e dal menu si arriva al foglio.
+    /// Il «+» di Finanze apre il menu ogni volta, e dal menu si arriva al foglio.
     func testMenuFinanze() {
         let app = avvia("finanze")
-        let puntini = qualunque(app, "Altre azioni")
+        let puntini = qualunque(app, "Aggiungi")
         XCTAssertTrue(puntini.waitForExistence(timeout: 8))
         foto("finanze-barra")
         var aperture = 0
@@ -208,7 +208,7 @@ final class ProveCalendario: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
         }
         print("MENU aperto \(aperture)/5")
-        XCTAssertEqual(aperture, 5, "I tre puntini non aprono il menu ogni volta")
+        XCTAssertEqual(aperture, 5, "Il + non apre il menu ogni volta")
         puntini.tap()
         XCTAssertTrue(qualunque(app, "Pagamento previsto").waitForExistence(timeout: 3))
         qualunque(app, "Pagamento previsto").tap()
@@ -221,12 +221,71 @@ final class ProveCalendario: XCTestCase {
     /// Uscita apre il suo foglio.
     func testUscita() {
         let app = avvia("finanze")
-        let uscita = qualunque(app, "Uscita")
+        let piu = qualunque(app, "Aggiungi")
+        XCTAssertTrue(piu.waitForExistence(timeout: 8))
+        piu.tap()
+        let uscita = app.buttons["Uscita"].firstMatch
         XCTAssertTrue(uscita.waitForExistence(timeout: 8))
         uscita.tap()
         Thread.sleep(forTimeInterval: 1.5)
         foto("finanze-foglio-uscita")
-        XCTAssertFalse(qualunque(app, "Altre azioni").isHittable, "Uscita non apre il suo foglio")
+        XCTAssertFalse(qualunque(app, "Aggiungi").isHittable, "Uscita non apre il suo foglio")
         app.terminate()
+    }
+
+    /// To do si apre su Oggi, un tocco apre il task sul posto, e indietro ci sono le liste.
+    func testTodoComeThings() {
+        let app = avvia("oggi")
+        app.buttons["To do"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 1.2)
+        let t = app.staticTexts["Comprare il pane"].firstMatch
+        XCTAssertTrue(t.waitForExistence(timeout: 6), "To do non si apre su Oggi")
+        foto("todo-1-oggi")
+        t.tap()
+        Thread.sleep(forTimeInterval: 1)
+        foto("todo-2-aperto")
+        XCTAssertTrue(app.buttons["Tutte le opzioni"].firstMatch.exists, "Il task non si apre sul posto")
+        app.navigationBars.buttons.firstMatch.tap()
+        Thread.sleep(forTimeInterval: 1)
+        foto("todo-3-liste")
+        for l in ["In entrata", "Programmate", "In qualsiasi momento", "Un giorno", "Registro", "Cestino"] {
+            XCTAssertTrue(qualunque(app, l).exists, "Manca \(l)")
+        }
+        app.terminate()
+    }
+
+    /// Un modulo riaperto riparte sempre dalla sua pagina principale.
+    func testSiRipartePrincipale() {
+        let app = avvia("oggi")
+        for _ in 0..<2 {
+            app.buttons["Finanze"].firstMatch.tap()
+            Thread.sleep(forTimeInterval: 1.2)
+            XCTAssertTrue(app.buttons["Riepilogo"].firstMatch.isSelected, "Finanze non riparte dal Riepilogo")
+            app.buttons["Analisi"].firstMatch.tap()
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertTrue(app.buttons["Analisi"].firstMatch.isSelected)
+            app.buttons["Home"].firstMatch.tap()
+            Thread.sleep(forTimeInterval: 1.2)
+        }
+        app.terminate()
+    }
+
+    /// Tirando giù la settimana esce il mese; il pagamento si apre basso, con il suo tasto.
+    func testMeseEPagamento() {
+        let app = apri("day")
+        qualunque(app, "Mostra il mese").tap()
+        Thread.sleep(forTimeInterval: 1.2)
+        foto("calendario-mese-tirato")
+        XCTAssertTrue(qualunque(app, "Mostra la settimana").exists)
+        app.terminate()
+        let f = avvia("finanze")
+        let voce = f.staticTexts["Abbonamento"].firstMatch
+        for _ in 0..<4 where !voce.isHittable { f.swipeUp() }
+        foto("finanze-prossimi")
+        voce.tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        foto("finanze-paga")
+        XCTAssertTrue(qualunque(f, "Già pagata, segnala soltanto").exists)
+        f.terminate()
     }
 }

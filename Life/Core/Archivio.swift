@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import SwiftUI
 
 /// Stato della sincronizzazione separato dai dati: aggiornare «in corso»/«fermo»/ora ogni 30 s
@@ -13,7 +14,7 @@ final class StatoArchivio: ObservableObject {
 /// Come src/data/db.ts + sync.ts: copia locale, coda delle modifiche, push e pull verso Supabase.
 /// L'app legge sempre da qui, anche offline. Vince l'ultima scrittura che arriva;
 /// le modifiche locali ancora in coda non vengono mai sovrascritte.
-final class Archivio: ObservableObject {
+final class Archivio: ObservableObject, Observable {
     static let s = Archivio()
 
     static let tabelle = ["areas", "projects", "headings", "tasks", "calendars", "events", "reminders", "calendar_subscriptions"]
@@ -31,7 +32,11 @@ final class Archivio: ObservableObject {
     enum StatoSync: Equatable { case fermo, inCorso, offline, errore(String) }
 
     /// Cresce SOLO a ogni modifica reale dei dati: le schermate non si ridisegnano a vuoto ogni 30 s.
-    @Published private(set) var versione = 0
+    @Published private(set) var versione = 0 {
+        didSet { registro.withMutation(of: self, keyPath: \.versione) {} }
+    }
+    /// Come in `Logica`: chi legge i dati mentre si disegna si aggiorna da solo.
+    private let registro = ObservationRegistrar()
     var stato: StatoSync {
         get { StatoArchivio.s.stato }
         set {
@@ -90,9 +95,18 @@ final class Archivio: ObservableObject {
 
     // MARK: Lettura
 
-    func tutte(_ tabella: String) -> [J] { Array((righe[tabella] ?? [:]).values) }
-    func riga(_ tabella: String, _ id: String) -> J? { righe[tabella]?[id] }
-    var ics: [J] { eventiIcs }
+    func tutte(_ tabella: String) -> [J] {
+        registro.access(self, keyPath: \.versione)
+        return Array((righe[tabella] ?? [:]).values)
+    }
+    func riga(_ tabella: String, _ id: String) -> J? {
+        registro.access(self, keyPath: \.versione)
+        return righe[tabella]?[id]
+    }
+    var ics: [J] {
+        registro.access(self, keyPath: \.versione)
+        return eventiIcs
+    }
 
     // MARK: Scrittura
 

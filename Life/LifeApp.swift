@@ -89,6 +89,7 @@ struct LifeApp: App {
         Task { await collegaWidget() }
         if demo != nil { Dimostrazione.carica() }
         Logica.s.avvia()
+        if demo != nil { Dimostrazione.finanze() }
         Archivio.s.avvia()
         Notifiche.s.riprogrammaPresto(0.6)
         if demo == nil, Notifiche.s.permesso == .notDetermined {
@@ -97,46 +98,47 @@ struct LifeApp: App {
     }
 }
 
-/// Life è il contenitore: la sua barra porta alla giornata, alle app e alla ricerca.
-/// To do, Calendario e i moduli sono mini-app: ognuna si apre con la sua barra.
+/// Life: la Home sotto, il modulo aperto sopra, e una barra sola che li tiene insieme.
 struct Radice: View {
     var demo: String? = nil
     @ObservedObject private var notifiche = Notifiche.s
     @ObservedObject private var instradatore = Instradatore.s
     @ObservedObject private var fogli = Fogli.s
-    @Namespace private var zoom
     @State private var editorEvento: NuovoEventoBersaglio?
-    @State private var scheda = "oggi"
+    @State private var cerca = false
     @State private var impostazioni = false
     @State private var anteprimaWidget = false
 
     var body: some View {
-        TabView(selection: $scheda) {
-            Tab("Oggi", systemImage: "sun.max", value: "oggi") {
-                NavigationStack { Home() }
-            }
-            Tab("App", systemImage: "square.grid.2x2", value: "app") {
-                NavigationStack { GrigliaApp(zoom: zoom) }
-            }
-            Tab(value: "cerca", role: .search) {
-                NavigationStack { VistaCerca() }
+        let inHome = instradatore.aperta == nil
+        ZStack {
+            Home(cerca: $cerca, impostazioni: $impostazioni)
+                .opacity(inHome ? 1 : 0)
+                .allowsHitTesting(inHome)
+                .accessibilityHidden(!inHome)
+            if let a = instradatore.aperta {
+                MiniApp(modulo: a.modulo)
+                    .id(a.id)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
         }
-        .tabBarMinimizeBehavior(.onScrollDown)
+        .animation(.spring(response: 0.34, dampingFraction: 0.9), value: instradatore.aperta)
+        .overlay(alignment: .bottom) { BarraLife() }
         .modifier(StratoAvvisi())
-        .fullScreenCover(item: $instradatore.aperta) { a in
-            MiniApp(modulo: a.modulo)
-                .navigationTransition(.zoom(sourceID: a.idZoom, in: zoom))
-        }
-        .sheet(isPresented: $impostazioni) {
-            NavigationStack { VistaImpostazioni() }
-        }
+        .sheet(isPresented: $cerca) { NavigationStack { VistaCerca() } }
+        .sheet(isPresented: $impostazioni) { NavigationStack { VistaImpostazioni() } }
         .sheet(isPresented: $anteprimaWidget) { AnteprimaWidget() }
-        // I collegamenti (widget, notifiche) aprono subito il loro foglio, qui sulla Home. Se è aperta
-        // una mini-app li mostra lei, che sta sopra: per questo qui valgono solo quando non ce n'è.
-        .sheet(item: seFuori($instradatore.task)) { t in SchedaTask(idTask: t.id) }
-        .sheet(isPresented: Binding(get: { instradatore.aperta == nil && instradatore.nuovoTask }, set: { instradatore.nuovoTask = $0 })) { NuovoTask(contesto: [:]) }
-        .sheet(item: seFuori($instradatore.evento)) { link in
+        // Il «+» e i collegamenti (widget, notifiche): i fogli stanno qui, una volta sola per tutta l'app
+        .sheet(item: $instradatore.piu) { f in
+            switch f {
+            case .evento(let b): EditorEvento(bersaglio: b)
+            case .abitudine: ModificaAbitudine(id: nil)
+            case .prova(let soloVoto): FoglioNuovaProva(soloVoto: soloVoto)
+            }
+        }
+        .sheet(item: $instradatore.task) { t in SchedaTask(idTask: t.id) }
+        .sheet(isPresented: $instradatore.nuovoTask) { NuovoTask(contesto: instradatore.contestoNuovo) }
+        .sheet(item: $instradatore.evento) { link in
             EventoDaLink(link: link) { id in
                 instradatore.evento = nil
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { editorEvento = NuovoEventoBersaglio(idEvento: id) }
@@ -144,9 +146,9 @@ struct Radice: View {
             .presentationDetents([.medium, .large])
         }
         .sheet(item: $editorEvento) { b in EditorEvento(bersaglio: b) }
-        .sheet(item: seFuori($fogli.aperto)) { f in FoglioFinanzeVista(foglio: f) }
+        .sheet(item: $fogli.aperto) { f in FoglioFinanzeVista(foglio: f) }
         .onReceive(instradatore.$movimento) { tipo in
-            guard let tipo, instradatore.aperta == nil else { return }
+            guard let tipo else { return }
             instradatore.movimento = nil
             fogli.apri(.movimento(nil, tipo, nil))
         }
@@ -174,22 +176,14 @@ struct Radice: View {
         }
     }
 
-    private func seFuori<T>(_ b: Binding<T?>) -> Binding<T?> {
-        Binding(get: { instradatore.aperta == nil ? b.wrappedValue : nil }, set: { b.wrappedValue = $0 })
-    }
-
     private func applicaDemo() {
         guard let demo else { return }
         let parti = demo.split(separator: ":").map(String.init)
         let vista = parti.first ?? ""
         instradatore.schedaIniziale = parti.count > 1 ? parti[1] : nil
         switch vista {
-        case "app", "cerca", "oggi": scheda = vista
-        case "todo": instradatore.apri(.todo)
-        case "calendario":
-            if let modo = instradatore.schedaIniziale { Preferenze.s.modoCalendario = modo } else { Preferenze.s.modoCalendario = "day" }
-            instradatore.schedaIniziale = nil
-            instradatore.apri(.calendario)
+        case "oggi": instradatore.schedaIniziale = nil
+        case "cerca": cerca = true
         case "impostazioni": impostazioni = true
         case "widget": anteprimaWidget = true
         default:
