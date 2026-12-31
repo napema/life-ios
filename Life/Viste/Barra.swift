@@ -83,6 +83,7 @@ extension View {
 
 struct BarraLife: View {
     @ObservedObject private var instradatore = Instradatore.s
+    @ObservedObject private var scena = Scena.s
     @ObservedObject private var preferenze = Preferenze.s
     @Namespace private var vetro
     @Namespace private var scelta
@@ -91,7 +92,7 @@ struct BarraLife: View {
     var body: some View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 9) {
-                if let modulo = instradatore.aperta?.modulo {
+                if let modulo = scena.modulo?.modulo {
                     casa
                     if modulo.pagine.isEmpty {
                         Spacer(minLength: 0)
@@ -110,7 +111,7 @@ struct BarraLife: View {
         .opacity(tastiera ? 0 : 1)
         .allowsHitTesting(!tastiera)
         .animation(.easeOut(duration: 0.18), value: tastiera)
-        .animation(.spring(response: 0.36, dampingFraction: 0.86), value: instradatore.aperta)
+        .animation(.spring(response: 0.36, dampingFraction: 0.86), value: scena.modulo)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in tastiera = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in tastiera = false }
     }
@@ -142,7 +143,7 @@ struct BarraLife: View {
     /// Un tocco torna alla Home; tenendo premuto si salta a un altro modulo.
     private var casa: some View {
         Menu {
-            ForEach(Modulo.app.filter { $0 != instradatore.aperta?.modulo }) { m in
+            ForEach(Modulo.app.filter { $0 != scena.modulo?.modulo }) { m in
                 Button { instradatore.apri(m) } label: { Label(m.nome, systemImage: m.icona) }
             }
         } label: {

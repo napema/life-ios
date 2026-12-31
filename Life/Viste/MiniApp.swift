@@ -62,7 +62,10 @@ final class Instradatore: ObservableObject {
         StatoCalendario.s.ancora = g
     }
 
-    func chiudi() { aperta = nil }
+    func chiudi() {
+        withAnimation(.easeOut(duration: 0.2)) { aperta = nil }
+        Scena.s.scopri()
+    }
 
     func apri(url: URL) {
         guard url.scheme == "life" else { return }
@@ -95,6 +98,32 @@ final class Instradatore: ObservableObject {
         case "vassoio": apri(.vassoio)
         default: break
         }
+    }
+}
+
+/// Che cosa si vede davvero. Un modulo prima si prepara da invisibile, già a tutto schermo, e solo quando è
+/// fermo compare: così l'animazione non si divide in due e non aspetta i calcoli.
+/// Mai ingrandirlo o spostarlo mentre si apre: iOS ricalcolerebbe i margini e il contenuto salterebbe.
+final class Scena: ObservableObject {
+    static let s = Scena()
+    @Published private(set) var modulo: Instradatore.Apertura?
+    /// La Home è tutta coperta e si può spegnere.
+    @Published private(set) var homeCoperta = false
+
+    @MainActor
+    func mostra(_ a: Instradatore.Apertura) async {
+        try? await Task.sleep(for: .milliseconds(40))
+        guard !Task.isCancelled, Instradatore.s.aperta == a else { return }
+        withAnimation(.easeOut(duration: 0.24)) {
+            modulo = a
+        } completion: {
+            if Instradatore.s.aperta == a { self.homeCoperta = true }
+        }
+    }
+
+    func scopri() {
+        homeCoperta = false
+        withAnimation(.easeOut(duration: 0.2)) { modulo = nil }
     }
 }
 

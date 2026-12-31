@@ -103,6 +103,7 @@ struct Radice: View {
     var demo: String? = nil
     @ObservedObject private var notifiche = Notifiche.s
     @ObservedObject private var instradatore = Instradatore.s
+    @ObservedObject private var scena = Scena.s
     @ObservedObject private var fogli = Fogli.s
     @State private var editorEvento: NuovoEventoBersaglio?
     @State private var cerca = false
@@ -113,16 +114,17 @@ struct Radice: View {
         let inHome = instradatore.aperta == nil
         ZStack {
             Home(cerca: $cerca, impostazioni: $impostazioni)
-                .opacity(inHome ? 1 : 0)
+                .opacity(scena.homeCoperta ? 0 : 1)
                 .allowsHitTesting(inHome)
                 .accessibilityHidden(!inHome)
             if let a = instradatore.aperta {
                 MiniApp(modulo: a.modulo)
+                    .opacity(scena.modulo == a ? 1 : 0)
+                    .task { await scena.mostra(a) }
                     .id(a.id)
-                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
             }
         }
-        .animation(.spring(response: 0.34, dampingFraction: 0.9), value: instradatore.aperta)
         .overlay(alignment: .bottom) { BarraLife() }
         .modifier(StratoAvvisi())
         .sheet(isPresented: $cerca) { NavigationStack { VistaCerca() } }

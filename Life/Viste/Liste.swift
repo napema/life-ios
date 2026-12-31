@@ -319,7 +319,8 @@ struct VistaListe: View {
         .spazioBarra()
         .navigationTitle("To do")
         .toolbarTitleDisplayMode(.inlineLarge)
-        .searchable(text: $cerca, prompt: "Cerca")
+        // In alto: lasciata al sistema finisce in fondo, sotto la barra di Life
+        .searchable(text: $cerca, placement: .navigationBarDrawer(displayMode: .always), prompt: "Cerca")
         .onAppear { Instradatore.s.contestoTask = [:] }
     }
 
