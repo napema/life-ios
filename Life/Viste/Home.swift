@@ -45,8 +45,10 @@ struct Home: View {
         let inizio = Tempo.oraRoma(e.start_at.str) ?? "00:00", fine = Tempo.oraRoma(e.end_at.str) ?? "00:00"
         let tutto = e.all_day.vero
         let dove = lezione?.dove ?? e.location.t
+        // Chi finisce a mezzanotte o domani, per oggi finisce a fine giornata
+        let termine = minuti(fine) > minuti(inizio) ? minuti(fine) : 24 * 60
         return Voce(
-            id: "e:\(e.id.t)", quando: tutto ? -1 : minuti(inizio), etichetta: tutto ? "oggi" : inizio, fine: tutto ? nil : minuti(fine),
+            id: "e:\(e.id.t)", quando: tutto ? -1 : minuti(inizio), etichetta: tutto ? "oggi" : inizio, fine: tutto ? nil : termine,
             nome: lezione?.titolo ?? (e.summary.t.isEmpty ? "(senza titolo)" : e.summary.t),
             sotto: [tutto ? "Tutto il giorno" : "fino alle \(fine)", dove].filter { !$0.isEmpty }.joined(separator: ", "),
             colore: Color.life(sorgenti.first { $0.id == e.subscription_id.t }?.colore), dove: dove
