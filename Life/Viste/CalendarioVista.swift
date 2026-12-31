@@ -222,6 +222,133 @@ private final class ScorrimentoCalendario: ObservableObject {
     @Published var x: CGFloat = 0
 }
 
+// MARK: - Il nastro
+
+/// Una fila di pezzi tutti larghi uguali che scorre di lato. Dove sta ognuno è un conto, non una stima:
+/// con le file pigre di sistema, aprendo a metà di centinaia di giorni, la griglia finiva spostata rispetto alle date.
+/// Esistono solo i pezzi in vista e i due accanto.
+private struct Nastro<Pezzo: View>: View {
+    let chiavi: [String]
+    let indice: [String: Int]
+    let larghezza: CGFloat
+    /// Quanti pezzi stanno sullo schermo.
+    let inVista: Int
+    /// Si ferma su ogni pezzo (3 giorni) o a schermate intere.
+    let unoAllaVolta: Bool
+    @Binding var visibile: String?
+    let segue: (CGFloat) -> Void
+    /// Il dito l'ha spostato e si è fermato.
+    let fermo: () -> Void
+    let pezzo: (String) -> Pezzo
+
+    private final class Memoria {
+        var x: CGFloat = 0
+        var dito = false
+        /// L'ultima chiave decisa dal dito: non va inseguita.
+        var scritta: String?
+    }
+
+    @State private var posizione: ScrollPosition
+    @State private var primo: Int
+    @State private var memoria = Memoria()
+
+    init(chiavi: [String], indice: [String: Int], larghezza: CGFloat, inVista: Int = 1, unoAllaVolta: Bool = false, visibile: Binding<String?>,
+         segue: @escaping (CGFloat) -> Void = { _ in }, fermo: @escaping () -> Void = {}, @ViewBuilder pezzo: @escaping (String) -> Pezzo) {
+        self.chiavi = chiavi
+        self.indice = indice
+        self.larghezza = larghezza
+        self.inVista = inVista
+        self.unoAllaVolta = unoAllaVolta
+        _visibile = visibile
+        self.segue = segue
+        self.fermo = fermo
+        self.pezzo = pezzo
+        let i = visibile.wrappedValue.flatMap { indice[$0] } ?? 0
+        _primo = State(initialValue: i)
+        _posizione = State(initialValue: ScrollPosition(point: CGPoint(x: CGFloat(i) * larghezza, y: 0)))
+    }
+
+    private var passo: Int { unoAllaVolta ? 1 : inVista }
+
+    var body: some View {
+        let da = max(0, primo - 1)
+        let a = min(chiavi.count - 1, primo + inVista + 1)
+        let fila = ScrollView(.horizontal) {
+            ZStack(alignment: .topLeading) {
+                Color.clear.frame(width: CGFloat(chiavi.count) * larghezza, height: 1)
+                ForEach(chiavi[da...a], id: \.self) { k in
+                    pezzo(k)
+                        .frame(width: larghezza)
+                        .offset(x: CGFloat(indice[k] ?? 0) * larghezza)
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .scrollPosition($posizione)
+        .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.x }, action: { _, x in passa(x) })
+        .onScrollPhaseChange { _, fase in
+            switch fase {
+            case .interacting: memoria.dito = true
+            case .idle:
+                guard memoria.dito else { return }
+                scrivi(memoria.x)
+                memoria.dito = false
+                fermo()
+            default: break
+            }
+        }
+        .onAppear {
+            memoria.x = CGFloat(primo) * larghezza
+            segue(memoria.x)
+        }
+        .onChange(of: larghezza) { _, w in
+            guard let i = visibile.flatMap({ indice[$0] }) else { return }
+            posizione.scrollTo(x: CGFloat(i) * w)
+        }
+        .onChange(of: visibile) { _, v in
+            guard let v, v != memoria.scritta, let i = indice[v] else { return }
+            memoria.scritta = nil
+            let x = CGFloat(i) * larghezza
+            guard abs(memoria.x - x) > 0.5 else { return }
+            if abs(memoria.x - x) <= larghezza * CGFloat(inVista) * 1.5 {
+                Ritmo.s.sveglia()
+                withAnimation(.snappy(duration: 0.28)) { posizione.scrollTo(x: x) }
+            } else {
+                posizione.scrollTo(x: x)
+            }
+        }
+
+        if unoAllaVolta {
+            fila.scrollTargetBehavior(PassoNastro(passo: larghezza))
+        } else {
+            fila.scrollTargetBehavior(.paging)
+        }
+    }
+
+    private func passa(_ x: CGFloat) {
+        memoria.x = x
+        segue(x)
+        let i = min(chiavi.count - 1, max(0, Int((x / larghezza + 0.001).rounded(.down))))
+        if i != primo { primo = i }
+        if memoria.dito { scrivi(x) }
+    }
+
+    private func scrivi(_ x: CGFloat) {
+        let i = min(chiavi.count - 1, max(0, Int((x / (larghezza * CGFloat(passo))).rounded()) * passo))
+        guard visibile != chiavi[i] else { return }
+        memoria.scritta = chiavi[i]
+        visibile = chiavi[i]
+    }
+}
+
+private struct PassoNastro: ScrollTargetBehavior {
+    let passo: CGFloat
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        guard passo > 0 else { return }
+        target.rect.origin.x = (target.rect.origin.x / passo).rounded() * passo
+    }
+}
+
 // MARK: - La schermata
 
 struct VistaCalendario: View {
@@ -404,7 +531,6 @@ private struct PannelloDate: View {
         let (y, m, _) = Tempo.parti(StatoCalendario.s.ancora ?? Tempo.oggi())
         return Tempo.ymd(y, m, 1)
     }()
-    @State private var conDito = false
 
     private static let riga: CGFloat = 46
     private static let settimane: [String] = {
@@ -416,6 +542,8 @@ private struct PannelloDate: View {
         let primo = Tempo.piuMesi(Tempo.ymd(y, m, 1), -36)
         return (0..<72).map { Tempo.piuMesi(primo, $0) }
     }()
+    private static let indiceSettimane = Dictionary(uniqueKeysWithValues: settimane.enumerated().map { ($1, $0) })
+    private static let indiceMesi = Dictionary(uniqueKeysWithValues: mesi.enumerated().map { ($1, $0) })
     private static let lettere = ["L", "M", "M", "G", "V", "S", "D"]
 
     private func primo(_ g: String) -> String {
@@ -536,53 +664,36 @@ private struct PannelloDate: View {
     }
 
     private var paginaSettimane: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 0) {
-                ForEach(Self.settimane, id: \.self) { l in
+        GeometryReader { geo in
+            if geo.size.width > 0 {
+                Nastro(chiavi: Self.settimane, indice: Self.indiceSettimane, larghezza: geo.size.width, visibile: $settimana, fermo: {
+                    guard let s = settimana, s != Tempo.lunediDi(scelto) else { return }
+                    // Stesso giorno della settimana, come nel Calendario di Apple
+                    let giorno = (0..<7).first { Tempo.piuGiorni(Tempo.lunediDi(scelto), $0) == scelto } ?? 0
+                    toccoSelezione()
+                    scegli(Tempo.piuGiorni(s, giorno))
+                }) { l in
                     HStack(spacing: 0) {
                         ForEach(0..<7, id: \.self) { i in cella(Tempo.piuGiorni(l, i), fuori: 0) }
                     }
-                    .containerRelativeFrame(.horizontal)
                 }
             }
-            .scrollTargetLayout()
         }
-        .scrollIndicators(.hidden)
-        .scrollTargetBehavior(.paging)
-        .scrollPosition(id: $settimana)
-        .onScrollPhaseChange { _, fase in
-            if fase == .interacting { conDito = true }
-            guard fase == .idle, conDito else { return }
-            conDito = false
-            guard let s = settimana, s != Tempo.lunediDi(scelto) else { return }
-            // Stesso giorno della settimana, come nel Calendario di Apple
-            let giorno = (0..<7).first { Tempo.piuGiorni(Tempo.lunediDi(scelto), $0) == scelto } ?? 0
-            toccoSelezione()
-            scegli(Tempo.piuGiorni(s, giorno))
-        }
+        .frame(height: Self.riga)
         .padding(.leading, margine)
     }
 
     private var paginaMesi: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 0) {
-                ForEach(Self.mesi, id: \.self) { m in
-                    grigliaMese(m, attenua: 1).containerRelativeFrame(.horizontal)
-                }
+        GeometryReader { geo in
+            if geo.size.width > 0 {
+                Nastro(chiavi: Self.mesi, indice: Self.indiceMesi, larghezza: geo.size.width, visibile: $mese, fermo: {
+                    guard let m = mese, m != primo(scelto) else { return }
+                    toccoSelezione()
+                    scegli(m == primo(Tempo.oggi()) ? Tempo.oggi() : m)
+                }) { m in grigliaMese(m, attenua: 1) }
             }
-            .scrollTargetLayout()
         }
-        .scrollIndicators(.hidden)
-        .scrollTargetBehavior(.paging)
-        .scrollPosition(id: $mese)
-        .onScrollPhaseChange { _, fase in
-            if fase == .interacting { conDito = true }
-            guard fase == .idle, conDito else { return }
-            conDito = false
-            guard let m = mese, m != primo(scelto) else { return }
-            toccoSelezione()
-            scegli(m == primo(Tempo.oggi()) ? Tempo.oggi() : m)
-        }
+        .frame(height: Self.riga * 6)
     }
 
     private func grigliaMese(_ m: String, attenua: Double) -> some View {
@@ -674,7 +785,7 @@ private struct GrigliaGiorni: View {
                 }
                 RigaIntera(giorni: Self.giorni, indice: Self.indice, colonna: colonna, quanti: quanti, visibile: visibile, scorrimento: scorrimento, apriEvento: apriEvento, apriTask: apriTask)
                 Divider()
-                corpo(colonna: colonna)
+                if colonna > 0 { corpo(colonna: colonna) }
             }
         }
     }
@@ -706,7 +817,6 @@ private struct GrigliaGiorni: View {
             .task(id: quanti) {
                 try? await Task.sleep(for: .milliseconds(80))
                 centraSuOraAttuale(lettore)
-                await raddrizza(colonna)
             }
             .onChange(of: stato.ancora) { _, a in
                 if a == nil || a == Tempo.oggi() {
@@ -715,19 +825,6 @@ private struct GrigliaGiorni: View {
                     }
                 }
             }
-        }
-    }
-
-    /// Se la griglia si è fermata tra due giorni, la rimette in pari col giorno che deve mostrare.
-    @MainActor
-    private func raddrizza(_ colonna: CGFloat) async {
-        for _ in 0..<4 {
-            try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled, let v = visibile, let i = Self.indice[v] else { return }
-            guard abs(scorrimento.x - CGFloat(i) * colonna) > 1 else { return }
-            visibile = nil
-            try? await Task.sleep(for: .milliseconds(20))
-            visibile = v
         }
     }
 
@@ -740,25 +837,9 @@ private struct GrigliaGiorni: View {
         }
     }
 
-    @ViewBuilder
     private func orizzontale(colonna: CGFloat) -> some View {
-        let contenuto = ScrollView(.horizontal) {
-            LazyHStack(spacing: 0) {
-                ForEach(Self.giorni, id: \.self) { g in
-                    ColonnaGiorno(g: g, altezza: stato.altezzaOra, unica: quanti == 1, zoom: zoom, apriEvento: apriEvento, apriTask: apriTask, nuovo: nuovo, bozza: bozza?.giorno == g ? bozza : nil)
-                        .frame(width: colonna)
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollIndicators(.hidden)
-        .scrollPosition(id: $visibile, anchor: .leading)
-        .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.x }, action: { _, x in scorrimento.x = x })
-
-        if quanti == 3 {
-            contenuto.scrollTargetBehavior(.viewAligned)
-        } else {
-            contenuto.scrollTargetBehavior(.paging)
+        Nastro(chiavi: Self.giorni, indice: Self.indice, larghezza: colonna, inVista: quanti, unoAllaVolta: quanti == 3, visibile: $visibile, segue: { scorrimento.x = $0 }) { g in
+            ColonnaGiorno(g: g, altezza: stato.altezzaOra, unica: quanti == 1, zoom: zoom, apriEvento: apriEvento, apriTask: apriTask, nuovo: nuovo, bozza: bozza?.giorno == g ? bozza : nil)
         }
     }
 }

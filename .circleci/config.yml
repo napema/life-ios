@@ -13,7 +13,7 @@ parameters:
     default: false
   viste:
     type: string
-    default: "oggi nuovo nuovo:pieno todo calendario:month calendario:day calendario:week finanze abitudini rank"
+    default: "oggi todo calendario:day calendario:three calendario:week calendario:month finanze"
   # Anche le prove col dito: lunghe, solo quando servono
   dita:
     type: boolean
